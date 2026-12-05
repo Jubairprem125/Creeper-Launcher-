@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Creeper Launcher mark; scalable TV launcher banner, no game assets. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp" android:height="180dp"
+    android:viewportWidth="320" android:viewportHeight="180">
+    <!-- Gunpowder charcoal backdrop -->
+    <path android:fillColor="#0B120C" android:pathData="M0,0h320v180h-320z" />
+    <!-- Subtle dark emerald lower horizon -->
+    <path android:fillColor="#112115" android:pathData="M0,104h320v76h-320z" />
+    <!-- Top accent bar -->
+    <path android:fillColor="#4ADE80" android:pathData="M0,0h320v4h-320z" />
+    <!-- Centered pixel Creeper face block (96x96 = 8x8 cells of 12dp at x=112, y=42) -->
+    <path android:fillColor="#22C55E" android:pathData="M112,42h96v96h-96z" />
+    <path android:fillColor="#4ADE80" android:pathData="M112,42h96v12h-96z M112,54h12v72h-12z M196,54h12v72h-12z" />
+    <path android:fillColor="#16A34A" android:pathData="M112,126h96v12h-96z" />
+    <!-- Eyes & Creeper mouth cutout -->
+    <path android:fillColor="#070B08" android:pathData="M124,54h24v24h-24z M172,54h24v24h-24z M148,78h24v12h-24z M136,90h48v24h-48z M136,114h12v12h-12z M172,114h12v12h-12z" />
+</vector>
