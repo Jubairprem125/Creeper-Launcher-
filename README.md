@@ -1,95 +1,171 @@
-Creeper Launcher
-
 <p align="center">
-  <img src="https://img.shields.io/badge/Release-v1.0.2-4ADE80?style=for-the-badge&logo=android&logoColor=090E0A" alt="Release v1.0.2" />
-  <img src="https://img.shields.io/badge/Minecraft%20Java-26.3-5D9C3F?style=for-the-badge&logo=curseforge&logoColor=white" alt="Minecraft Java 26.3" />
-  <img src="https://img.shields.io/badge/Rust-2024%20(wgpu)-B7410E?style=for-the-badge&logo=rust&logoColor=white" alt="Rust 2024" />
-  <img src="https://img.shields.io/badge/Android-API%2028--35-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android 9.0+" />
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-4527A0?style=for-the-badge" alt="License: MIT" /></a>
-</p>A high-performance native Android Minecraft launcher (Creeper Launcher), powered by a pure-Rust Minecraft: Java Edition 26.3 engine with "wgpu" (Vulkan & OpenGL ES) and a Creeper Pixel Dark UI.
+  <img src="packaging/android/res/drawable-nodpi/launcher_icon.png" width="150" alt="Creeper Launcher Logo" />
+</p><h1 align="center">Creeper Launcher</h1><p align="center">
+  <strong>Launch Your World.</strong>
+</p><p align="center">
+  <img src="https://img.shields.io/badge/Release-v1.0.2-4ADE80?style=for-the-badge&logo=android&logoColor=white" alt="Release v1.0.2" />
+  <img src="https://img.shields.io/badge/Android-9.0%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android 9+" />
+</p><p align="center">
+  <img src="https://img.shields.io/badge/Rust-2024-B7410E?style=for-the-badge&logo=rust&logoColor=white" alt="Rust" />
+  <img src="https://img.shields.io/badge/Minecraft%20Java-26.3-5D9C3F?style=for-the-badge&logo=minecraft&logoColor=white" alt="Minecraft Java Edition" />
+  <img src="https://img.shields.io/badge/Rendering-wgpu-8B5CF6?style=for-the-badge" alt="wgpu" />
+  <img src="https://img.shields.io/badge/License-ARR-red?style=for-the-badge" alt="All Rights Reserved" />
+</p><p align="center">
+  <strong>Powered by Rust · Built for Android · Made for Minecraft</strong>
+</p>---
 
-Android 9+ (API 28–35) · Vulkan 1.0+ / GLES 3.0 · Full SAF Read & Write · Creeper Pixel Dark UI · 260 FPS Uncapped · Java Multiplayer
+About
 
-"Build Guide" (docs/android.md) · "Contributing" (CONTRIBUTING_ANDROID.md)
+Creeper Launcher is a native Android launcher for Minecraft: Java Edition, built with Rust.
+
+It combines a Minecraft-inspired interface with customizable mobile controls, modern graphics rendering, file management, and Java multiplayer support.
+
+Creeper Launcher is designed to bring a desktop-style Minecraft experience to Android devices.
+
+Features
+
+Game & Multiplayer
+
+- Minecraft: Java Edition support
+- Java multiplayer server connection
+- LAN world connection
+- Online and offline mode support
+
+Mobile Controls
+
+- Dynamic joystick
+- Fixed D-pad
+- Bedrock-style touch controls
+- Virtual pointer
+- Customizable on-screen control layout
+- Adjustable button size and opacity
+- Keyboard, mouse, and gamepad support
+
+Graphics & Performance
+
+- Rust-based engine
+- "wgpu" rendering
+- Vulkan and OpenGL ES support
+- Dynamic resolution scaling
+- Frame rate configuration
+- Battery Saver mode
+- Chunk upload optimizations
+
+File Management
+
+- Android Storage Access Framework (SAF)
+- File and folder import
+- Folder export as ZIP
+- Copy, move, rename, and delete operations
+- Integrated file manager
+- Resource pack and world management
+
+Launcher
+
+- Installed game management
+- GitHub release update detection
+- APK download and installation flow
+- Changelog viewer
 
 ---
 
-What's New in v1.0.0
+Platform Support
 
-- 🚀 Full Read/Write Storage Access Framework (SAF): Full read, write, copy, move, rename, and directory deletion support across external storage and file managers.
-- 📁 Integrated Mini File Manager: Inside the launcher's Installed tab, manage your files directly. Includes Import Folder (recursive tree import) and Export Folder (compresses to zip for easy backup and export).
-- 🔄 In-App GitHub Auto-Updater: Instant GitHub Releases detection on startup, background download with animated progress bar, full changelog viewer, and automatic one-tap ".apk" installation.
-- ⚡ Performance & Frame Uncapping: Uncapped framerates up to 260 FPS, Battery Saver mode (60 FPS VSync), PowerVR Rogue 32-bit GL compatibility fallback, Fast Chunk Upload pipeline, and dynamic resolution scaling (25%–100%).
-- 🎮 Next-Gen Mobile Touch Controls: 4 control styles including MCPE Bedrock touch scheme, dynamic floating joystick, floating Creeper menu bubble, custom on-screen button editor with opacity and sizing.
-- 🌐 Java Multiplayer: Direct connection to Minecraft Java Edition servers and LAN worlds with online/offline mode support.
-
----
-
-Key Features
-
-🎮 Custom Mobile Controls
-
-- Four Control Styles: Dynamic Joystick, Fixed D-pad, MCPE Bedrock controls, and Virtual Pointer.
-- On-Screen Layout Editor: Freely reposition, resize, and adjust the opacity of every touch widget.
-- Quick-Action Creeper Menu: Centered floating menu bubble with instant access to settings, inventory, and perspective toggles.
-- Hardware Input: Full support for physical keyboards, mice, Bluetooth controllers, and USB gamepads.
-
-⚡ Engine & Rendering
-
-- Vulkan & GLES Backends: Optimized Vulkan renderer with fallback to OpenGL ES for legacy 32-bit and PowerVR devices.
-- Resolution Scaling: Scale internal render resolution from 25% to 100% to maximize performance on any chipset.
-- Low-Latency Audio & Haptics: High-fidelity sound powered by AAudio, with customizable haptic vibration feedback.
-- Cave & Entity Culling: Aggressive GPU-driven occlusion culling to sustain smooth frame pacing in complex scenes.
-
-📦 Content & File Management
-
-- SAF Document Provider: Direct read & write access for third-party file managers ("content://dev.creeper.launcher.documents").
-- One-Tap Folder Import: Import custom worlds, resource packs, and shader packs directly from phone storage.
-- Zip Folder Export: Compress and export any folder directly through Android's system share/file picker.
-- Sandboxed Modding: Support for native Creeper ".hmod" sandboxed content packages.
+Component| Details
+Platform| Android
+Minimum Android| Android 9.0
+Android API| 28–35
+Game| Minecraft: Java Edition
+Language| Rust
+Rendering| wgpu
+Graphics APIs| Vulkan / OpenGL ES
+Architecture| ARM64 / ARMv7
 
 ---
 
 Building from Source
 
-Prerequisites
+Requirements
 
-- Android SDK (API 35, Build-Tools 35.0.0+)
-- Android NDK (28.2.13676358 / r28+)
-- Rust Toolchain (1.90+ with "aarch64-linux-android" and "armv7-linux-androideabi" targets)
-- Java Development Kit (JDK 17 or 21)
-- Python (3.10+)
+- Android SDK
+- Android Build-Tools 35.0.0+
+- Android NDK r28+
+- Rust 1.90+
+- JDK 17 or 21
+- Python 3.10+
+- Android Rust targets:
+  - "aarch64-linux-android"
+  - "armv7-linux-androideabi"
 
-Build APK
+Build ARM64 APK
 
-# Build ARM64 optimized APK
 python3 tools/android_build.py --abi arm64-v8a --profile release
 
-# Build ARMv7 32-bit APK
+Build ARMv7 APK
+
 python3 tools/android_build.py --abi armeabi-v7a --profile release
 
-The output APK will be generated under "packaging/android/build/outputs/apk/".
+APK Output
 
-For complete developer documentation, see "docs/android.md" (docs/android.md).
+packaging/android/build/outputs/apk/
+
+For detailed build instructions, see "Android Build Guide" (docs/android.md).
 
 ---
 
 Contributing
 
-Contributions, bug reports, and optimizations are welcome!
+Contributions, bug reports, and suggestions are welcome.
 
-- Review "CONTRIBUTING_ANDROID.md" (CONTRIBUTING_ANDROID.md) before opening a pull request.
-- Run tests and self-checks:
+Before contributing, please review:
+
+"Contribution Guidelines" (CONTRIBUTING_ANDROID.md)
+
+Run the available tests:
 
 python3 -m unittest discover -s tests -p 'test_android*.py'
+
+Check the public repository files:
+
 python3 tools/check_public_tree.py
 
 ---
 
-License & Legal
+License
 
-- Code is licensed under the "MIT License" (LICENSE).
-- Copyright © 2026 Jubair Ahmed.
-- Contact: jubairprem20@gmail.com
-- Minecraft is a trademark of Mojang Synergies AB. This project is not affiliated with, endorsed by, or associated with Mojang or Microsoft.
-- No proprietary game assets, jars, or binary resources are stored within this repository.
+All Rights Reserved (ARR)
+
+Copyright © 2026 Jubair Ahmed.
+
+Creeper Launcher and its original source code, design, interface, graphics, branding, and documentation are proprietary.
+
+You may not copy, modify, redistribute, sublicense, or commercially use the original Creeper Launcher materials without prior written permission from the copyright owner, except where permitted by applicable law.
+
+Third-party components remain subject to their respective licenses.
+
+See the "LICENSE" (LICENSE) file for details.
+
+---
+
+Disclaimer
+
+Creeper Launcher is an independent project.
+
+Minecraft is a trademark of Mojang Synergies AB. Creeper Launcher is not affiliated with, endorsed by, sponsored by, or officially connected to Mojang or Microsoft.
+
+Minecraft and third-party assets remain the property of their respective owners.
+
+---
+
+Contact
+
+Developer: Jubair Ahmed
+Email: jubairprem20@gmail.com
+
+---
+
+<p align="center">
+  <strong>Creeper Launcher</strong>
+  <br />
+  Powered by Rust. Built for Android. Made for Minecraft.
+</p>
