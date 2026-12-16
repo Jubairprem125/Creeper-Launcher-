@@ -105,10 +105,24 @@ pub struct Config {
     pub max_fps_unlocked_v3: bool,
     #[serde(default)]
     pub theme: horizon_client::ui_theme::LauncherThemeConfig,
+    #[serde(default = "default_mc_version")]
+    pub selected_mc_version: String,
+    #[serde(default)]
+    pub versions_show_snapshots: bool,
+    #[serde(default)]
+    pub versions_show_historical: bool,
+    #[serde(default)]
+    pub versions_downloaded_only: bool,
+    #[serde(default)]
+    pub official_ui_v1: bool,
 }
 
 fn default_true() -> bool {
     true
+}
+
+fn default_mc_version() -> String {
+    horizon_client::version_catalog::NATIVE_ENGINE_VERSION.into()
 }
 
 impl Default for Config {
@@ -146,6 +160,11 @@ impl Default for Config {
             max_fps_unlocked_v2: true,
             max_fps_unlocked_v3: true,
             theme: horizon_client::ui_theme::LauncherThemeConfig::default(),
+            selected_mc_version: default_mc_version(),
+            versions_show_snapshots: false,
+            versions_show_historical: false,
+            versions_downloaded_only: false,
+            official_ui_v1: true,
         }
     }
 }
@@ -223,6 +242,22 @@ impl Config {
                 config.theme.apply_preset(horizon_client::ui_theme::ThemePreset::EmeraldForest);
             }
             config.apply_experimental_to_game(home);
+            let _ = config.save(home);
+        }
+        if config.selected_mc_version.trim().is_empty() {
+            config.selected_mc_version = default_mc_version();
+        }
+        if !config.official_ui_v1 {
+            config.official_ui_v1 = true;
+            if matches!(
+                config.theme.preset,
+                horizon_client::ui_theme::ThemePreset::ObsidianViolet
+                    | horizon_client::ui_theme::ThemePreset::EmeraldForest
+            ) {
+                config
+                    .theme
+                    .apply_preset(horizon_client::ui_theme::ThemePreset::MinecraftClassic);
+            }
             let _ = config.save(home);
         }
         config.name = truncate_player_name(&config.name);
@@ -395,6 +430,7 @@ impl CompilerMode {
 #[derive(Clone, Copy, PartialEq)]
 pub enum Page {
     Play,
+    Versions,
     Mods,
     Packs,
     Shaders,
@@ -404,18 +440,16 @@ pub enum Page {
     Skins,
 }
 impl Page {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 4] = [
         Self::Play,
-        Self::Mods,
-        Self::Packs,
-        Self::Shaders,
-        Self::Installed,
-        Self::Settings,
+        Self::Versions,
         Self::Skins,
+        Self::Settings,
     ];
     pub fn name(self) -> &'static str {
         match self {
             Page::Play => "Play",
+            Page::Versions => "Installations",
             Page::Mods => "Mods",
             Page::Packs => "Resource Pack",
             Page::Shaders => "Shaders",
@@ -427,6 +461,12 @@ impl Page {
     }
     pub fn is_catalog(self) -> bool {
         matches!(self, Self::Packs | Self::Mods | Self::Shaders)
+    }
+    pub fn is_addon(self) -> bool {
+        matches!(
+            self,
+            Self::Mods | Self::Packs | Self::Shaders | Self::Compiler | Self::Installed
+        )
     }
 }
 enum Reply {
@@ -716,6 +756,7 @@ pub struct Catalog {
     pub duplicate_preset_confirm: Option<(String, String, String)>,
     pub compiler_mode: CompilerMode,
     pub compiler_query: String,
+    pub version_query: String,
     pub compiler_logs: Vec<String>,
     pub last_port_result: Option<horizon_port_pack::android_port::AndroidPortResult>,
     worker: Option<mpsc::Receiver<Result<Reply, String>>>,
@@ -783,6 +824,7 @@ impl Catalog {
             duplicate_preset_confirm: None,
             compiler_mode: CompilerMode::JarMod,
             compiler_query: String::new(),
+            version_query: String::new(),
             compiler_logs: vec![
                 "horizon-port-pack Native Android Engine ready (API 415 • Schema 1 • Content 0.2).".into(),
                 "Select a Java .jar, Modrinth .mrpack, or 26.2 data pack — or enter a Modrinth mod slug/URL above.".into(),
@@ -1393,6 +1435,7 @@ impl Catalog {
         self.downloading = None;
         self.downloading_title.clear();
         self.status = "Download cancelled.".into();
+        crate::platform::set_background_download(false, "", "", 0);
     }
     pub fn download_label(&self, project: &Project) -> Option<String> {
         if self
@@ -1523,6 +1566,23 @@ impl Catalog {
             let total = f64::from(self.downloading_size_mib.max(1.0));
             self.transfer
                 .observe(total * f64::from(frac), self.is_paused());
+            let title = if self.downloading_title.is_empty() {
+                "Downloading add-on"
+            } else {
+                self.downloading_title.as_str()
+            };
+            let stage = self.progress_stage();
+            let detail = if self.is_paused() {
+                format!("Paused — {stage}")
+            } else {
+                stage
+            };
+            crate::platform::set_background_download(
+                true,
+                title,
+                &detail,
+                (frac * 100.0).round() as i32,
+            );
         }
         let reply = self.worker.as_ref().and_then(|rx| match rx.try_recv() {
             Ok(v) => Some(v),
@@ -1533,6 +1593,7 @@ impl Catalog {
             self.worker = None;
             let downloading = self.downloading.take();
             self.downloading_title.clear();
+            crate::platform::set_background_download(false, "", "", 0);
             if reply.is_err() {
                 self.failed = downloading;
             }
@@ -2083,6 +2144,12 @@ impl Catalog {
         self.paused.store(false, Ordering::Relaxed);
         self.cancelled.store(false, Ordering::Relaxed);
         *self.progress.lock().unwrap_or_else(|e| e.into_inner()) = 0.15;
+        crate::platform::set_background_download(
+            true,
+            &self.downloading_title,
+            "Downloading sandboxed .hmod over HTTPS...",
+            15,
+        );
         let progress = self.progress.clone();
         self.job("Downloading sandboxed .hmod over HTTPS...", move || {
             use std::io::Read;
@@ -2157,13 +2224,22 @@ impl Catalog {
         let progress_stage = self.progress_stage.clone();
         let paused = self.paused.clone();
         let cancelled = self.cancelled.clone();
+        let bg_title = self.downloading_title.clone();
         let status = match (project.kind, project.source) {
             (Kind::Shader, browser::SourceId::Modrinth) => "Downloading shader pack ZIP...",
             (Kind::Shader, browser::SourceId::Horizon) => "Installing Creeper Native Shader (.hshader)...",
             (Kind::Mod, _) => "Installing Creeper mod package...",
             _ => "Checking compatibility and downloading...",
         };
+        crate::platform::set_background_download(true, &bg_title, status, 0);
         self.job(status, move || {
+            struct BgReset;
+            impl Drop for BgReset {
+                fn drop(&mut self) {
+                    crate::platform::set_background_download(false, "", "", 0);
+                }
+            }
+            let _bg_reset = BgReset;
             std::fs::create_dir_all(&game).map_err(|e| e.to_string())?;
             let report = |stage: &str, p: f32| {
                 while paused.load(Ordering::Relaxed) && !cancelled.load(Ordering::Relaxed) {
@@ -2173,7 +2249,14 @@ impl Catalog {
                     *progress_stage.lock().unwrap_or_else(|e| e.into_inner()) = stage.to_owned();
                 }
                 if p.is_finite() {
-                    *progress.lock().unwrap_or_else(|e| e.into_inner()) = p.clamp(0.0, 1.0);
+                    let clamped = p.clamp(0.0, 1.0);
+                    *progress.lock().unwrap_or_else(|e| e.into_inner()) = clamped;
+                    crate::platform::set_background_download(
+                        true,
+                        &bg_title,
+                        if stage.is_empty() { status } else { stage },
+                        (clamped * 100.0).round() as i32,
+                    );
                 }
             };
             let source = browser::source(project.source).ok_or("Unsupported download source")?;
@@ -2804,6 +2887,7 @@ impl Catalog {
             Some("theme_grad_mid") => &mut self.config.theme.gradient_mid_hex,
             Some("theme_grad_end") => &mut self.config.theme.gradient_end_hex,
             Some("installed_search") => &mut self.installed_query,
+            Some("version_search") => &mut self.version_query,
             Some("compiler_query") => &mut self.compiler_query,
             Some("fm_rename" | "fm_new_folder") => &mut self.fm_input_text,
             _ => &mut self.query,
@@ -2841,6 +2925,10 @@ impl Catalog {
                     }
                     return;
                 } else if self.editing == Some("installed_search") {
+                    self.editing = None;
+                    self.scroll = 0.0;
+                    return;
+                } else if self.editing == Some("version_search") {
                     self.editing = None;
                     self.scroll = 0.0;
                     return;

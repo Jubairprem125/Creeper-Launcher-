@@ -37,8 +37,8 @@ LABEL = "Creeper Launcher"
 # sign-in and game files.
 DEV_SUFFIX = ".dev"
 VARIANTS = {"dev": (DEV_SUFFIX, " Dev"), "preview": (".preview", " Preview")}
-VERSION_NAME = "0.2.3"
-VERSION_CODE = 12
+VERSION_NAME = "1.0.2"
+VERSION_CODE = 31
 MIN_SDK = 26  # AAudio (cpal)
 TARGET_SDK = 35
 PLATFORM = 36

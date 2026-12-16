@@ -70,7 +70,7 @@ mod updater;
 mod skins;
 // The shared account protocol needs only the launcher's version and data path.
 mod backend {
-    pub const VERSION: &str = "1.0.1";
+    pub const VERSION: &str = "1.0.2";
     static HOME: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
     pub fn initialize(home: std::path::PathBuf) {
         let _ = HOME.set(home);
@@ -222,10 +222,14 @@ fn android_main(app: AndroidApp) {
     if let Ok(vm) = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) } {
         secure_store::initialize(vm);
     }
+    unsafe {
+        platform::init_background_bridge(app.vm_as_ptr().cast(), app.activity_as_ptr().cast());
+    }
     struct ProcessExitGuard;
     impl Drop for ProcessExitGuard {
         fn drop(&mut self) {
             diagnostics::finish();
+            platform::stop_background_services();
             platform::finish();
             APP.with(|slot| *slot.borrow_mut() = None);
             std::process::exit(0);

@@ -461,6 +461,16 @@ pub(super) enum Action {
     CloseUpdateScreen,
     TriggerUpdateInstall,
     CheckForUpdates,
+    OpenVersionPicker,
+    ChooseQuickVersion(usize),
+    SelectCatalogVersion(usize),
+    DownloadCatalogVersion(usize),
+    ToggleVersionAssets(usize),
+    DeleteCatalogVersion(usize),
+    RefreshVersionCatalog,
+    ToggleVersionFilterSnapshots,
+    ToggleVersionFilterHistorical,
+    ToggleVersionFilterDownloaded,
 }
 
 pub(super) fn button(
@@ -823,6 +833,7 @@ enum SettingControl<'a> {
 fn page_icon(page: Page) -> Icon {
     match page {
         Page::Play => Icon::Play,
+        Page::Versions => Icon::Packs,
         Page::Mods => Icon::Mods,
         Page::Packs => Icon::Packs,
         Page::Shaders => Icon::Shaders,
@@ -1289,10 +1300,10 @@ impl Launcher {
         let active_th = horizon_client::ui_theme::active_theme();
         ui.draw_theme_background(0.0, 0.0, w, h, &active_th);
 
-        // ---- Top Header Bar (Creeper Pixel brand lockup ... quick controls & account pill) ----
-        ui.rounded(14.0, 9.0, 34.0, 34.0, 7.0, my3_surface());
-        ui.stroke_rounded(14.0, 9.0, 34.0, 34.0, 7.0, 2.0, my3_accent());
-        ui.horizon_logo(18.0, 13.0, 26.0);
+        // ---- Top Official Launcher Header Bar ----
+        ui.fill(0.0, 0.0, w, 54.0, color::hex(0x161616, 255));
+        ui.fill(0.0, 53.0, w, 1.0, color::hex(0x2F2F2F, 255));
+        ui.draw_grass_block_icon(14.0, 11.0, 32.0);
         let account_name = self
             .login
             .profile
@@ -1303,15 +1314,15 @@ impl Launcher {
         let pill_w = (account_text_w + 64.0).clamp(104.0, max_pill_w);
         let pill_x = (w - 14.0 - pill_w).max(140.0);
         let pill_y = 8.0;
-        let pill_h = 42.0;
+        let pill_h = 38.0;
 
-        let eq_btn_rect = [(pill_x - 48.0).max(92.0), pill_y, 42.0, pill_h];
+        let eq_btn_rect = [(pill_x - 46.0).max(92.0), pill_y, 38.0, pill_h];
         ui.rounded(
             eq_btn_rect[0],
             eq_btn_rect[1],
             eq_btn_rect[2],
             eq_btn_rect[3],
-            6.0,
+            2.0,
             my3_surface(),
         );
         ui.stroke_rounded(
@@ -1319,84 +1330,108 @@ impl Launcher {
             eq_btn_rect[1],
             eq_btn_rect[2],
             eq_btn_rect[3],
-            6.0,
             2.0,
+            1.0,
             my3_border(),
         );
         ui.icon(
-            Icon::MenuEquals,
-            eq_btn_rect[0] + 12.0,
-            eq_btn_rect[1] + 12.0,
+            Icon::Gamepad,
+            eq_btn_rect[0] + 10.0,
+            eq_btn_rect[1] + 10.0,
             18.0,
-            my3_accent(),
+            color::hex(0x52B755, 255),
         );
         self.targets.push((eq_btn_rect, Action::OpenControlEditor));
 
-        let brand_w = (eq_btn_rect[0] - 66.0).max(70.0);
-        let brand_title = ui.fit_text(Face::SemiBold, 16.0, "Creeper Launcher", brand_w);
-        ui.text(Face::SemiBold, 16.0, 56.0, 9.0, my3_text(), &brand_title);
-        let version_line = format!("Android {} • MC 26.3", crate::backend::VERSION);
+        let brand_w = (eq_btn_rect[0] - 62.0).max(70.0);
+        let brand_title = ui.fit_text(
+            Face::SemiBold,
+            14.5,
+            "MINECRAFT: JAVA EDITION",
+            brand_w,
+        );
+        ui.text(Face::SemiBold, 14.5, 54.0, 9.0, my3_text(), &brand_title);
+        let version_line = if self.catalog.config.selected_mc_version
+            == horizon_client::version_catalog::NATIVE_ENGINE_VERSION
+        {
+            format!(
+                "Creeper Launcher v{} • 26.3 Native Engine",
+                crate::backend::VERSION
+            )
+        } else {
+            format!(
+                "Creeper Launcher v{} • 26.3 Engine + {} Assets",
+                crate::backend::VERSION,
+                self.catalog.config.selected_mc_version
+            )
+        };
         let fitted_version = ui.fit_text(Face::Medium, 10.8, &version_line, brand_w);
         ui.text(
             Face::Medium,
             10.8,
-            56.0,
-            29.0,
-            my3_accent(),
+            54.0,
+            28.0,
+            color::hex(0x52B755, 255),
             &fitted_version,
         );
 
-        // Top-right Account Selector with avatar head, username, and chevron.
-        ui.rounded(pill_x, pill_y, pill_w, pill_h, 6.0, my3_surface());
-        ui.stroke_rounded(pill_x, pill_y, pill_w, pill_h, 6.0, 2.0, my3_border());
-        ui.avatar_head_2d(pill_x + 7.0, pill_y + 7.0, 28.0, &account_name);
+        // Top-right Account Selector (Official Launcher compact dark chip).
+        ui.rounded(pill_x, pill_y, pill_w, pill_h, 2.0, my3_surface());
+        ui.stroke_rounded(pill_x, pill_y, pill_w, pill_h, 2.0, 1.0, my3_border());
+        ui.avatar_head_2d(pill_x + 6.0, pill_y + 6.0, 26.0, &account_name);
         if self.login.signed_in {
-            ui.rounded(pill_x + 27.0, pill_y + 27.0, 9.0, 9.0, 4.5, my3_bg());
+            ui.rounded(pill_x + 25.0, pill_y + 25.0, 8.0, 8.0, 4.0, color::hex(0x161616, 255));
             ui.rounded(
-                pill_x + 28.0,
-                pill_y + 28.0,
-                7.0,
-                7.0,
-                3.5,
+                pill_x + 26.0,
+                pill_y + 26.0,
+                6.0,
+                6.0,
+                3.0,
                 color::hex(0x59D98E, 255),
             );
         }
-        let fitted_acct = ui.fit_text(Face::Medium, 13.5, &account_name, pill_w - 64.0);
+        let fitted_acct = ui.fit_text(Face::Medium, 13.0, &account_name, pill_w - 60.0);
         ui.text(
             Face::Medium,
-            13.5,
-            pill_x + 40.0,
-            pill_y + 11.0,
+            13.0,
+            pill_x + 38.0,
+            pill_y + 10.0,
             my3_text(),
             &fitted_acct,
         );
         ui.icon(
             Icon::ChevronDown,
-            pill_x + pill_w - 22.0,
-            pill_y + 15.0,
+            pill_x + pill_w - 20.0,
+            pill_y + 13.0,
             12.0,
             my3_muted(),
         );
         self.targets
             .push(([pill_x, pill_y, pill_w, pill_h], Action::Account));
 
-        // ---- Left Gunpowder Pixel NavigationRail + Active Creeper Green Indicator ----
+        // ---- Left Official Launcher Sidebar (flush charcoal panel + crisp green left indicator bar) ----
         let sidebar_w = if w < 440.0 {
-            112.0
+            114.0
         } else if w < 560.0 {
-            140.0
+            142.0
         } else {
             188.0
         };
-        let rail_h = (h - 66.0).max(40.0);
-        ui.m3_tonal_card(6.0, 56.0, sidebar_w - 8.0, rail_h, 6.0, false);
-        ui.stroke_rounded(6.0, 56.0, sidebar_w - 8.0, rail_h, 6.0, 2.0, my3_border());
+        let rail_y = 54.0;
+        let rail_h = (h - rail_y).max(40.0);
+        ui.fill(0.0, rail_y, sidebar_w, rail_h, color::hex(0x1A1A1A, 255));
+        ui.fill(sidebar_w - 1.0, rail_y, 1.0, rail_h, color::hex(0x2F2F2F, 255));
         let nav_start_y = 62.0;
-        let nav_step = ((h - nav_start_y - 12.0) / Page::ALL.len() as f32).clamp(32.0, 48.0);
-        let nav_h = (nav_step - 4.0).clamp(28.0, 44.0);
+        let nav_step = ((h - nav_start_y - 12.0) / Page::ALL.len() as f32).clamp(38.0, 50.0);
+        let nav_h = (nav_step - 4.0).clamp(32.0, 44.0);
+        let rail_page = if self.catalog.page.is_addon() {
+            Page::Settings
+        } else {
+            self.catalog.page
+        };
         let selected_idx = Page::ALL
             .iter()
-            .position(|p| *p == self.catalog.page)
+            .position(|p| *p == rail_page)
             .unwrap_or(0);
         let target_nav_y = nav_start_y + selected_idx as f32 * nav_step;
         let has_any_modal = self.catalog.project_modal.is_some()
@@ -1405,72 +1440,51 @@ impl Launcher {
             || self.login.visible
             || self.exit_confirmation;
         self.anim.step(
-            self.catalog.page,
+            rail_page,
             self.catalog.settings_category,
             target_nav_y,
             has_any_modal,
             self.catalog.sections,
         );
 
-        // Jetpack Compose NavigationRailItem stadium active indicator (secondaryContainer fill, no harsh wireframe border)
-        let vel_stretch = (self.anim.nav_pill_vel.abs() * 0.012).clamp(0.0, 4.5);
-        let pill_draw_y = self.anim.nav_pill_y - vel_stretch * 0.5;
-        let pill_draw_h = nav_h + vel_stretch;
-        let pill_rad = horizon_client::ui_theme::motion::morph_radius(
-            pill_draw_h * 0.5,
-            pill_draw_h * 0.42,
-            pill_draw_h * 0.36,
-            (vel_stretch / 4.5).clamp(0.0, 1.0),
-            0.0,
-        );
-        let nav_pill_r = pill_rad.min(8.0);
-        ui.rounded(
-            12.0,
-            pill_draw_y,
-            sidebar_w - 24.0,
-            pill_draw_h,
-            nav_pill_r,
-            my3_nav_active(),
-        );
-        ui.stroke_rounded(
-            12.0,
-            pill_draw_y,
-            sidebar_w - 24.0,
-            pill_draw_h,
-            nav_pill_r,
-            2.0,
-            my3_accent(),
-        );
-        ui.rounded(
-            12.0,
-            pill_draw_y + 6.0,
-            3.5,
-            (pill_draw_h - 12.0).max(10.0),
-            1.5,
-            my3_accent(),
-        );
+        let pill_draw_y = self.anim.nav_pill_y;
+        let pill_draw_h = nav_h;
+        ui.fill(0.0, pill_draw_y, sidebar_w - 1.0, pill_draw_h, color::hex(0x2B2B2B, 255));
+        ui.fill(0.0, pill_draw_y, 4.0, pill_draw_h, color::hex(0x52B755, 255));
 
         for (i, page) in Page::ALL.iter().enumerate() {
-            let nx = 10.0;
+            let nx = 0.0;
             let ny = nav_start_y + i as f32 * nav_step;
-            let nw = sidebar_w - 20.0;
-            let selected = *page == self.catalog.page;
-            let ic_col = if selected { my3_accent() } else { my3_muted() };
-            let fg = if selected { my3_text() } else { my3_muted() };
-            ui.icon(
-                page_icon(*page),
-                nx + 16.0,
-                ny + (nav_h - 17.0) * 0.5,
-                17.0,
-                ic_col,
-            );
+            let nw = sidebar_w - 1.0;
+            let selected = *page == rail_page;
+            let ic_col = if selected {
+                color::hex(0x52B755, 255)
+            } else {
+                my3_muted()
+            };
+            let fg = if selected {
+                color::hex(0xFFFFFF, 255)
+            } else {
+                my3_muted()
+            };
+            if *page == Page::Play {
+                ui.draw_grass_block_icon(nx + 14.0, ny + (nav_h - 18.0) * 0.5, 18.0);
+            } else {
+                ui.icon(
+                    page_icon(*page),
+                    nx + 14.0,
+                    ny + (nav_h - 17.0) * 0.5,
+                    17.0,
+                    ic_col,
+                );
+            }
             let face = if selected { Face::SemiBold } else { Face::Medium };
             let label = ui.fit_text(face, 13.5, page.name(), nw - 44.0);
             ui.text(
                 face,
                 13.5,
-                nx + 41.0,
-                ny + (nav_h - 19.0) * 0.5,
+                nx + 40.0,
+                ny + (nav_h - 18.0) * 0.5,
                 fg,
                 &label,
             );
@@ -1478,14 +1492,82 @@ impl Launcher {
                 .push(([nx, ny, nw, nav_h], Action::Page(*page)));
         }
 
-        // ---- Main Content Area (responsive padding for narrow portrait, phone & tablet) ----
-        let content_gap = if w < 440.0 { 12.0 } else { 24.0 };
+        // ---- Main Content Area ----
+        let content_gap = if w < 440.0 { 10.0 } else { 18.0 };
         let content_x = sidebar_w + content_gap;
         let content_w = (w - content_x - content_gap).max(160.0);
         let compact = content_w < 430.0;
         let page = self.catalog.page;
         let slide_y = self.anim.page_slide * 0.35;
-        ui.set_stagger_transition(self.anim.page_fade, content_x, 52.0);
+        ui.set_stagger_transition(self.anim.page_fade, content_x, 54.0);
+        let page_slide_y = if page.is_addon() && !self.catalog.busy() {
+            let bar_y = 56.0 + slide_y * 0.25;
+            let bar_items: [(&str, Page, Icon); 5] = [
+                ("Installed", Page::Installed, Icon::Installed),
+                ("Mods", Page::Mods, Icon::Mods),
+                ("Packs", Page::Packs, Icon::Packs),
+                ("Shaders", Page::Shaders, Icon::Shaders),
+                ("Compiler", Page::Compiler, Icon::Terminal),
+            ];
+            let back_w = if compact { 82.0 } else { 96.0 };
+            let back_r = [content_x, bar_y, back_w, 28.0];
+            button(
+                &mut ui,
+                &mut self.targets,
+                back_r,
+                "← Settings",
+                Action::Page(Page::Settings),
+                false,
+            );
+            let tabs_x = content_x + back_w + 8.0;
+            let gap = 5.0;
+            let tab_w = ((content_w - back_w - 8.0 - gap * 4.0) / 5.0).max(46.0);
+            for (idx, (lbl, target_page, ic)) in bar_items.into_iter().enumerate() {
+                let tx = tabs_x + idx as f32 * (tab_w + gap);
+                let tr = [tx, bar_y, tab_w, 28.0];
+                ui.m3_connected_segment(
+                    tr,
+                    idx,
+                    bar_items.len(),
+                    lbl,
+                    page == target_page,
+                    Some(ic),
+                );
+                self.targets.push((tr, Action::Page(target_page)));
+            }
+            slide_y + 34.0
+        } else if !self.catalog.busy() && self.worker.is_none() {
+            // Official Minecraft Launcher Top Horizontal Sub-Tab Bar (Play | Installations | Skins | Settings)
+            let bar_y = 54.0;
+            let bar_h = 30.0;
+            ui.fill(sidebar_w, bar_y, w - sidebar_w, bar_h, color::hex(0x212121, 255));
+            ui.fill(sidebar_w, bar_y + bar_h - 1.0, w - sidebar_w, 1.0, color::hex(0x343434, 255));
+            let mut tx = content_x;
+            for tab_page in Page::ALL {
+                let lbl = tab_page.name();
+                let active = tab_page == page;
+                let tw = (ui.measure(Face::SemiBold, 12.8, lbl) + 22.0).min(content_w * 0.34);
+                if tx + tw > content_x + content_w + 4.0 {
+                    break;
+                }
+                let tr = [tx, bar_y, tw, bar_h];
+                ui.centered_fit(
+                    if active { Face::SemiBold } else { Face::Medium },
+                    12.8,
+                    [tx + 4.0, bar_y, tw - 8.0, bar_h - 2.0],
+                    if active { color::hex(0xFFFFFF, 255) } else { my3_muted() },
+                    lbl,
+                );
+                if active {
+                    ui.fill(tx + 6.0, bar_y + bar_h - 3.0, (tw - 12.0).max(8.0), 3.0, color::hex(0x52B755, 255));
+                }
+                self.targets.push((tr, Action::Page(tab_page)));
+                tx += tw + 6.0;
+            }
+            slide_y + 30.0
+        } else {
+            slide_y
+        };
 
         // When any catalog item (Mod, Pack, Shader) is downloading/installing, take the entire
         // middle screen to show the MY3 downloading view with Speed, ETA, and Steps.
@@ -1541,566 +1623,302 @@ impl Launcher {
                 Action::PauseCatalogDownload,
                 Action::CancelCatalogDownload,
             );
-        } else if page == Page::Play {
-            use horizon_client::official_install::InstallStage;
-            let installed = horizon_client::official_install::ready(&self.home);
-            let installing = self.worker.is_some();
-            let progress = *self
-                .install
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if installing {
-                let current = InstallStage::ALL
-                    .iter()
-                    .position(|s| *s == progress.stage)
-                    .unwrap_or(0);
-                let fraction = if progress.total > 0 {
-                    progress.done as f32 / progress.total as f32
-                } else {
-                    0.0
-                };
-                let overall = ((current as f32 + fraction.clamp(0.0, 1.0)) / 6.0).clamp(0.02, 1.0);
-                self.anim.progress_smooth += (overall - self.anim.progress_smooth) * 0.25;
-                let smooth_overall = self.anim.progress_smooth.clamp(0.02, 1.0);
-                let (done_mib, total_mib) =
-                    if progress.stage == InstallStage::Download && progress.total > 0 {
-                        (
-                            progress.done as f64 / 1_048_576.0,
-                            progress.total as f64 / 1_048_576.0,
-                        )
-                    } else {
-                        (55.3 * f64::from(overall), 55.3)
-                    };
+        } else if page == Page::Play || (self.worker.is_some() && page == Page::Versions) {
+            if self.worker.is_some() {
                 let paused = self.install_paused.load(Ordering::Relaxed);
-                self.install_transfer.observe(done_mib, paused);
-                let sub_left = format!(
-                    "Minecraft 26.3 • Profile {}",
-                    self.catalog.config.profile + 1
-                );
-                let sub_right = format!(
-                    "{done_mib:.1} / {total_mib:.1} MiB ({:.0}%)",
-                    overall * 100.0
-                );
-                let stage_text = match progress.stage {
-                    InstallStage::Download => "Downloading Java Edition 26.3 client.jar",
-                    other => other.label(),
-                };
-                draw_my3_progress_view(
-                    &mut ui,
-                    &mut self.targets,
-                    content_x,
-                    content_w,
-                    h,
-                    "Getting your game ready",
-                    &sub_left,
-                    &sub_right,
-                    &self.install_transfer.speed_label(),
-                    &self.install_transfer.eta_label(done_mib, total_mib),
-                    current,
-                    &[
-                        "Manifest",
-                        "Metadata",
-                        "Client JAR",
-                        "Verify",
-                        "Extract",
-                        "Ready",
-                    ],
-                    smooth_overall,
-                    self.anim.shimmer_phase,
-                    stage_text,
-                    paused,
-                    Action::PauseInstall,
-                    Action::CancelInstall,
-                );
-            } else {
-                let game_home = self.catalog.config.game_home(&self.home);
-                let touch_cfg = horizon_client::touch::Settings::load_from(
-                    &game_home.join("horizon-touch.json"),
-                );
-                let card_y = 58.0 + slide_y;
-                let bottom_reserve = if self.error.is_some() || !self.catalog.status.is_empty() {
-                    46.0
+                if let Some(target_ver) = self.version_download_target.clone() {
+                    let vp = self
+                        .version_progress
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .clone();
+                    let frac = if vp.total > 0 {
+                        (vp.done as f32 / vp.total as f32).clamp(0.0, 1.0)
+                    } else {
+                        0.05
+                    };
+                    self.anim.progress_smooth += (frac - self.anim.progress_smooth) * 0.25;
+                    let smooth = self.anim.progress_smooth.clamp(0.03, 1.0);
+                    let total_mib = (vp.total.max(1) as f64) / 1_048_576.0;
+                    let done_mib = (vp.done as f64) / 1_048_576.0;
+                    self.install_transfer.observe(done_mib, paused);
+                    let sub_left = format!("Minecraft {target_ver} • Mojang Archive");
+                    let sub_right = format!(
+                        "{done_mib:.1} / {total_mib:.1} MiB ({:.0}%)",
+                        smooth * 100.0
+                    );
+                    use horizon_client::version_catalog::VersionDownloadStage;
+                    let step_idx = match vp.stage {
+                        VersionDownloadStage::Metadata => 0,
+                        VersionDownloadStage::Download => 1,
+                        VersionDownloadStage::Extract | VersionDownloadStage::Pack => 2,
+                        VersionDownloadStage::Finalize => 3,
+                    };
+                    draw_my3_progress_view(
+                        &mut ui,
+                        &mut self.targets,
+                        content_x,
+                        content_w,
+                        h,
+                        &format!("Downloading Minecraft {target_ver}"),
+                        &sub_left,
+                        &sub_right,
+                        &self.install_transfer.speed_label(),
+                        &self.install_transfer.eta_label(done_mib, total_mib),
+                        step_idx,
+                        &["Metadata", "Client JAR", "Assets", "Verify"],
+                        smooth,
+                        self.anim.shimmer_phase,
+                        vp.stage.label(),
+                        paused,
+                        Action::PauseInstall,
+                        Action::CancelInstall,
+                    );
                 } else {
-                    16.0
-                };
-                let short_h = h < 390.0;
-                let narrow_play = content_w < 360.0;
-                let v_gap = if short_h { 8.0 } else { 10.0 };
-                let total_avail_h = (h - card_y - bottom_reserve).clamp(220.0, 560.0);
-                let notice_h = if narrow_play {
-                    88.0
-                } else if compact {
-                    52.0
-                } else {
-                    50.0
-                };
-                let hero_h = if narrow_play {
-                    152.0
-                } else {
-                    ((total_avail_h - notice_h - v_gap) * 0.44).clamp(96.0, 140.0)
-                };
-                let notice_y = card_y + hero_h + v_gap;
-                let bento_y = notice_y + notice_h + v_gap;
-                let bento_h = (total_avail_h - hero_h - notice_h - v_gap * 2.0).max(94.0);
-
-                // Creeper Engine Telemetry Strip (replaces legacy migration notice)
-                let active_mods_count = self
-                    .catalog
-                    .local
-                    .iter()
-                    .filter(|i| i.kind == horizon_client::content_files::Kind::Mods && i.enabled)
-                    .count()
-                    + self.catalog.bundled_enabled.len();
-                let active_shaders_count = self
-                    .catalog
-                    .local
-                    .iter()
-                    .filter(|i| i.kind == horizon_client::content_files::Kind::Shaders && i.enabled)
-                    .count();
-                ui.rounded(content_x, notice_y, content_w, notice_h, 6.0, my3_card_bg());
-                ui.stroke_rounded(content_x, notice_y, content_w, notice_h, 6.0, 2.0, my3_border());
-                let (tune_r, telemetry_w) = if narrow_play {
-                    (
-                        [content_x + 12.0, notice_y + 42.0, (content_w - 24.0).max(96.0), 38.0],
-                        (content_w - 24.0).max(80.0),
-                    )
-                } else {
-                    let btn_w = (content_w * 0.28).clamp(112.0, 148.0);
-                    (
-                        [
-                            content_x + content_w - btn_w - 8.0,
-                            notice_y + 6.0,
-                            btn_w,
-                            notice_h - 12.0,
+                    use horizon_client::official_install::InstallStage;
+                    let progress = *self
+                        .install
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let current = InstallStage::ALL
+                        .iter()
+                        .position(|s| *s == progress.stage)
+                        .unwrap_or(0);
+                    let fraction = if progress.total > 0 {
+                        progress.done as f32 / progress.total as f32
+                    } else {
+                        0.0
+                    };
+                    let overall =
+                        ((current as f32 + fraction.clamp(0.0, 1.0)) / 6.0).clamp(0.02, 1.0);
+                    self.anim.progress_smooth += (overall - self.anim.progress_smooth) * 0.25;
+                    let smooth_overall = self.anim.progress_smooth.clamp(0.02, 1.0);
+                    let (done_mib, total_mib) =
+                        if progress.stage == InstallStage::Download && progress.total > 0 {
+                            (
+                                progress.done as f64 / 1_048_576.0,
+                                progress.total as f64 / 1_048_576.0,
+                            )
+                        } else {
+                            (55.3 * f64::from(overall), 55.3)
+                        };
+                    self.install_transfer.observe(done_mib, paused);
+                    let sub_left = format!(
+                        "Minecraft 26.3 • Profile {}",
+                        self.catalog.config.profile + 1
+                    );
+                    let sub_right = format!(
+                        "{done_mib:.1} / {total_mib:.1} MiB ({:.0}%)",
+                        overall * 100.0
+                    );
+                    let stage_text = match progress.stage {
+                        InstallStage::Download => "Downloading Java Edition 26.3 client.jar",
+                        other => other.label(),
+                    };
+                    draw_my3_progress_view(
+                        &mut ui,
+                        &mut self.targets,
+                        content_x,
+                        content_w,
+                        h,
+                        "Getting your game ready",
+                        &sub_left,
+                        &sub_right,
+                        &self.install_transfer.speed_label(),
+                        &self.install_transfer.eta_label(done_mib, total_mib),
+                        current,
+                        &[
+                            "Manifest",
+                            "Metadata",
+                            "Client JAR",
+                            "Verify",
+                            "Extract",
+                            "Ready",
                         ],
-                        (content_w - btn_w - 28.0).max(80.0),
+                        smooth_overall,
+                        self.anim.shimmer_phase,
+                        stage_text,
+                        paused,
+                        Action::PauseInstall,
+                        Action::CancelInstall,
+                    );
+                }
+            } else {
+                // Clean Official Minecraft Launcher Play screen:
+                // Full Minecraft landscape hero artwork + clean bottom Play dock with Version selector.
+                let selected_ver = self.catalog.config.selected_mc_version.clone();
+                let ver_ready = self.selected_version_ready();
+                let is_launching = self.launching || self.session_worker.is_some();
+                let has_status = self.error.is_some() || !self.catalog.status.is_empty();
+                let bottom_reserve = if has_status { 46.0 } else { 12.0 };
+                let dock_h = if content_w < 350.0 { 112.0 } else { 66.0 };
+                let hero_y = 60.0 + page_slide_y;
+                let dock_y = (h - bottom_reserve - dock_h).max(hero_y + 92.0);
+                let hero_h = (dock_y - hero_y - 10.0).max(88.0);
+
+                let (hero_badge_ver, hero_sub) = if selected_ver
+                    == horizon_client::version_catalog::NATIVE_ENGINE_VERSION
+                {
+                    (
+                        "26.3".to_owned(),
+                        if ver_ready {
+                            "Native Rust Engine • Ready".to_owned()
+                        } else {
+                            "Native Rust Engine • Not Downloaded".to_owned()
+                        },
+                    )
+                } else if ver_ready {
+                    (
+                        format!("26.3 + {selected_ver} Assets"),
+                        "Resource Pack Active • Ready".to_owned(),
+                    )
+                } else {
+                    (
+                        selected_ver.clone(),
+                        "Asset Pack • Tap Download".to_owned(),
                     )
                 };
-                ui.text_clipped(
-                    Face::SemiBold,
-                    if compact { 11.2 } else { 12.0 },
-                    content_x + 12.0,
-                    notice_y + 7.0,
-                    telemetry_w,
-                    my3_accent(),
-                    &format!(
-                        "CREEPER ENGINE READY  •  PROFILE {}  •  {} MODS  •  {} SHADERS",
-                        self.catalog.config.profile + 1,
-                        active_mods_count,
-                        active_shaders_count,
-                    ),
-                );
-                ui.text_clipped(
-                    Face::Regular,
-                    if compact { 10.6 } else { 11.2 },
-                    content_x + 12.0,
-                    notice_y + 24.0,
-                    telemetry_w,
-                    my3_muted(),
-                    &format!(
-                        "Renderer: {}  •  In-process Rust 2024 engine & .hmod compiler",
-                        self.catalog.config.renderer.label(),
-                    ),
-                );
-                ui.rounded(tune_r[0], tune_r[1], tune_r[2], tune_r[3], 6.0, my3_accent_soft());
-                ui.stroke_rounded(
-                    tune_r[0],
-                    tune_r[1],
-                    tune_r[2],
-                    tune_r[3],
-                    6.0,
-                    2.0,
-                    my3_accent(),
-                );
-                ui.centered_fit(
-                    Face::SemiBold,
-                    12.0,
-                    tune_r,
-                    my3_accent(),
-                    "Tune Engine",
-                );
-                self.targets.push((tune_r, Action::Page(Page::Settings)));
-
-                // 1. Creeper Pixel Hero Banner Card with crisp 2px emerald frame & Split Button CTA
-                ui.m3_tonal_card(content_x, card_y, content_w, hero_h, 18.0, true);
-                ui.stroke_rounded(
+                ui.draw_official_minecraft_hero(
                     content_x,
-                    card_y,
+                    hero_y,
                     content_w,
                     hero_h,
-                    18.0,
-                    2.0,
-                    color::with_alpha(my3_accent(), 0.72),
-                );
-                ui.rounded(
-                    content_x + 16.0,
-                    card_y + 14.0,
-                    48.0,
-                    48.0,
-                    8.0,
-                    my3_accent_soft(),
-                );
-                ui.stroke_rounded(
-                    content_x + 16.0,
-                    card_y + 14.0,
-                    48.0,
-                    48.0,
-                    8.0,
-                    2.0,
-                    my3_accent(),
-                );
-                ui.icon(
-                    Icon::HorizonLogo,
-                    content_x + 27.0,
-                    card_y + 25.0,
-                    26.0,
-                    my3_accent(),
-                );
-
-                // Primary Play Split Button integrated inside Hero Banner Card (stacked cleanly on narrow portrait)
-                let is_launching = self.launching || self.session_worker.is_some();
-                let split_total_w = if narrow_play {
-                    (content_w - 32.0).max(120.0)
-                } else if compact {
-                    (content_w * 0.48).clamp(168.0, 240.0)
-                } else {
-                    (content_w * 0.44).clamp(248.0, 316.0)
-                };
-                let split_x = if narrow_play {
-                    content_x + 16.0
-                } else {
-                    content_x + content_w - split_total_w - 16.0
-                };
-                let split_y = if narrow_play {
-                    card_y + 68.0
-                } else {
-                    card_y + 14.0
-                };
-                let split_h = 44.0;
-
-                if is_launching && installed {
-                    ui.rounded(split_x, split_y, split_total_w, split_h, 12.0, my3_accent_soft());
-                    ui.stroke_rounded(split_x, split_y, split_total_w, split_h, 12.0, 1.5, my3_accent());
-                    ui.m3_wavy_circular_spinner(
-                        split_x + 22.0,
-                        split_y + 16.0,
-                        7.0,
-                        self.anim.shimmer_phase,
-                    );
-                    ui.m3_wavy_progress(
-                        split_x + 12.0,
-                        split_y + 32.0,
-                        (split_total_w - 24.0).max(40.0),
-                        5.5,
-                        0.68,
-                        self.anim.shimmer_phase,
-                        false,
-                    );
-                    ui.centered_fit(
-                        Face::SemiBold,
-                        14.0,
-                        [split_x + 34.0, split_y + 3.0, split_total_w - 44.0, 24.0],
-                        my3_text(),
-                        "Launching...",
-                    );
-                } else {
-                    let play_label = if installed {
-                        "Play Minecraft 26.3"
-                    } else if self.error.is_some() {
-                        "Retry installation"
-                    } else {
-                        "Download Minecraft 26.3"
-                    };
-                    let prof_label = format!("Profile {} v", self.catalog.config.profile + 1);
-                    let (lead_r, trail_r) = ui.m3_split_button(
-                        split_x,
-                        split_y,
-                        split_total_w,
-                        split_h,
-                        Some(Icon::Play),
-                        play_label,
-                        &prof_label,
-                        true,
-                    );
-                    self.targets.push((lead_r, Action::Play));
-                    self.targets.push((trail_r, Action::Profile));
-                }
-
-                let hero_text_max = if narrow_play {
-                    (content_w - 88.0).max(80.0)
-                } else {
-                    (split_x - (content_x + 74.0) - 12.0).max(96.0)
-                };
-                let hero_title = ui.fit_text(
-                    Face::SemiBold,
-                    20.5,
-                    if installed {
-                        "Ready to play"
-                    } else if compact {
-                        "Your Java worlds"
-                    } else {
-                        "Your Java worlds, on Android"
-                    },
-                    hero_text_max,
-                );
-                ui.text(
-                    Face::SemiBold,
-                    20.5,
-                    content_x + 74.0,
-                    card_y + 12.0,
-                    my3_text(),
-                    &hero_title,
-                );
-                let hero_sub = ui.fit_text(
-                    Face::Regular,
-                    12.5,
-                    &format!(
-                        "Minecraft 26.3 • Profile {} • {}",
-                        self.catalog.config.profile + 1,
-                        self.catalog.config.renderer.label()
-                    ),
-                    hero_text_max,
-                );
-                ui.text(
-                    Face::Regular,
-                    12.5,
-                    content_x + 74.0,
-                    card_y + 38.0,
-                    my3_muted(),
+                    &hero_badge_ver,
                     &hero_sub,
+                    ver_ready,
                 );
 
-                // Interactive Active Configuration Chips (Renderer Mode, FPS Mode, Control System)
-                let chip_y = card_y + hero_h - 36.0;
-                let renderer_tag = format!("Renderer: {}", self.catalog.config.renderer.label());
-                let fps_tag = if self.catalog.config.battery_perf_mode {
-                    "FPS: 60 Hz Battery".to_owned()
-                } else if self.catalog.config.max_fps_mode {
-                    "FPS: Max Uncapped (260)".to_owned()
-                } else {
-                    "FPS: 120 Hz Balanced".to_owned()
-                };
-                let ctrl_tag = format!(
-                    "Controls: {} ({})",
-                    touch_cfg.control_style.label(),
-                    touch_cfg.preset_name
-                );
-                let mut chip_x = content_x + 16.0;
-                for (lbl, act, hi, ic) in [
-                    (renderer_tag.as_str(), Action::Renderer, true, Icon::Monitor),
-                    (
-                        fps_tag.as_str(),
-                        Action::ToggleMaxFpsMode,
-                        self.catalog.config.max_fps_mode,
-                        Icon::Play,
-                    ),
-                    (
-                        ctrl_tag.as_str(),
-                        Action::SettingsCat(SettingsCategory::Controls),
-                        false,
-                        Icon::Gamepad,
-                    ),
-                ] {
-                    let cw_chip = (ui.measure(Face::SemiBold, 11.2, lbl) + 36.0)
-                        .clamp(96.0, (content_w - 32.0) * 0.46);
-                    if chip_x + cw_chip > content_x + content_w - 12.0 {
-                        break;
-                    }
-                    let cr = [chip_x, chip_y, cw_chip, 28.0];
-                    self.targets.push((cr, act));
-                    ui.m3_filter_chip(cr, lbl, hi, Some(ic));
-                    chip_x += cw_chip + 8.0;
-                }
+                // Bottom Official Action Dock: [Version Selector]   [  PLAY / DOWNLOAD  ]   [Installations]
+                ui.rounded(content_x, dock_y, content_w, dock_h, 2.0, color::hex(0x212121, 255));
+                ui.stroke_rounded(content_x, dock_y, content_w, dock_h, 2.0, 1.0, color::hex(0x363636, 255));
 
-                // 2. Jetpack Compose Material You 2-Column Bento Grid:
-                //    Left Bento Card: What's New in 26.3 + integrated Discord & GitHub tonal pills
-                //    Right Bento Card: Mod Loader & Compiler Engine live status + quick actions
-                let bento_gap = 10.0;
-                let has_two_cols = content_w >= 460.0;
-                let left_w = if has_two_cols {
-                    ((content_w - bento_gap) * 0.58).floor()
+                let play_label = if is_launching {
+                    "LAUNCHING..."
+                } else if ver_ready {
+                    "PLAY"
+                } else if self.error.is_some() {
+                    "RETRY"
                 } else {
-                    content_w
+                    "DOWNLOAD"
                 };
-                let right_w = if has_two_cols {
-                    content_w - left_w - bento_gap
-                } else {
-                    0.0
-                };
-
-                ui.m3_tonal_card(content_x, bento_y, left_w, bento_h, 6.0, false);
-                ui.stroke_rounded(content_x, bento_y, left_w, bento_h, 6.0, 2.0, my3_border());
-                let ver_header = if let Some(ref info) = self.catalog.update_info {
-                    format!(
-                        "CHANGELOG — MINECRAFT 26.3 • CREEPER LAUNCHER v{}",
-                        info.version
-                    )
-                } else if installed {
-                    format!(
-                        "CHANGELOG — MINECRAFT 26.3 • CREEPER LAUNCHER v{}",
-                        crate::updater::CURRENT_VERSION
-                    )
-                } else {
-                    "RELEASE HIGHLIGHTS — MINECRAFT 26.3 • CREEPER LAUNCHER".to_owned()
-                };
-                let fit_vh = ui.fit_text(Face::SemiBold, 10.8, &ver_header, left_w - 28.0);
-                ui.text(
-                    Face::SemiBold,
-                    10.8,
-                    content_x + 14.0,
-                    bento_y + 10.0,
-                    my3_accent(),
-                    &fit_vh,
-                );
-
-                let changelog_lines: Vec<String> = if let Some(ref info) = self.catalog.update_info
-                    && !info.changelog.trim().is_empty()
+                let dock_ver_title = if selected_ver
+                    == horizon_client::version_catalog::NATIVE_ENGINE_VERSION
                 {
-                    info.changelog
-                        .lines()
-                        .map(str::trim)
-                        .filter(|l| !l.is_empty())
-                        .take(3)
-                        .map(|l| {
-                            if l.starts_with('•') || l.starts_with('-') || l.starts_with('*') {
-                                format!("• {}", l.trim_start_matches(['•', '-', '*', ' ']))
-                            } else {
-                                format!("• {l}")
-                            }
-                        })
-                        .collect()
-                } else if installed {
-                    vec![
-                        "• Uncapped Max FPS (260 FPS) with Vulkan non-blocking swapchain & 120Hz+ display".into(),
-                        "• Native Creeper mod compiler (.jar -> .hmod) & Modrinth auto-port".into(),
-                        "• Creeper Pixel Dark theme, Monocraft typography & touch layout studio".into(),
-                    ]
+                    "Latest release 26.3".to_owned()
                 } else {
-                    vec![
-                        "• Downloads official Minecraft 26.3 assets directly from Mojang with 6-step verification".into(),
-                        "• Hardware Vulkan GPU batching, Vulkan compatibility & experimental OpenGL ES rendering".into(),
-                        "• Full MCPE & touch controls studio with file manager import/export & Microsoft sign-in".into(),
-                    ]
+                    format!("{selected_ver} (on 26.3)")
                 };
-                let max_lines = ((bento_h - 64.0) / 18.0).floor().clamp(1.0, 3.0) as usize;
-                for (index, line) in changelog_lines.iter().take(max_lines).enumerate() {
-                    let fitted =
-                        ui.fit_text(Face::Regular, 11.8, line, (left_w - 28.0).max(80.0));
+                let dock_ver_sub = if ver_ready {
+                    if selected_ver == horizon_client::version_catalog::NATIVE_ENGINE_VERSION {
+                        "Native Rust Engine".to_owned()
+                    } else {
+                        "Asset pack ready".to_owned()
+                    }
+                } else {
+                    "Tap to download".to_owned()
+                };
+
+                if content_w < 350.0 {
+                    let ver_r = [content_x + 8.0, dock_y + 8.0, content_w - 16.0, 42.0];
+                    ui.rounded(ver_r[0], ver_r[1], ver_r[2], ver_r[3], 2.0, my3_card_bg());
+                    ui.stroke_rounded(ver_r[0], ver_r[1], ver_r[2], ver_r[3], 2.0, 1.0, my3_border());
+                    ui.draw_grass_block_icon(ver_r[0] + 10.0, ver_r[1] + 8.0, 26.0);
+                    let lbl = ui.fit_text(
+                        Face::SemiBold,
+                        13.0,
+                        &dock_ver_title,
+                        ver_r[2] - 66.0,
+                    );
+                    ui.text(Face::SemiBold, 13.0, ver_r[0] + 44.0, ver_r[1] + 5.0, my3_text(), &lbl);
                     ui.text(
                         Face::Regular,
-                        11.8,
-                        content_x + 14.0,
-                        bento_y + 29.0 + index as f32 * 18.0,
-                        my3_text(),
-                        &fitted,
+                        10.5,
+                        ver_r[0] + 44.0,
+                        ver_r[1] + 22.0,
+                        my3_muted(),
+                        &dock_ver_sub,
                     );
-                }
+                    ui.icon(
+                        Icon::ChevronDown,
+                        ver_r[0] + ver_r[2] - 22.0,
+                        ver_r[1] + 15.0,
+                        12.0,
+                        my3_muted(),
+                    );
+                    self.targets.push((ver_r, Action::OpenVersionPicker));
 
-                // Quick workspace action pills inside Left Bento Card
-                let comm_y = bento_y + bento_h - 42.0;
-                button(
-                    &mut ui,
-                    &mut self.targets,
-                    [content_x + 14.0, comm_y, 110.0, 34.0],
-                    "Compiler",
-                    Action::Page(Page::Compiler),
-                    false,
-                );
-                button(
-                    &mut ui,
-                    &mut self.targets,
-                    [content_x + 132.0, comm_y, 110.0, 34.0],
-                    "Game Files",
-                    Action::GameFiles,
-                    false,
-                );
+                    let play_r = [content_x + 8.0, dock_y + 56.0, content_w - 16.0, 48.0];
+                    ui.mc_play_button(play_r, play_label, !is_launching);
+                    self.targets.push((play_r, Action::Play));
+                } else {
+                    let sel_w = (content_w * 0.34).clamp(164.0, 240.0);
+                    let inst_w = if content_w >= 540.0 { 132.0 } else { 0.0 };
+                    let play_w = (content_w - sel_w - inst_w - if inst_w > 0.0 { 42.0 } else { 30.0 })
+                        .clamp(150.0, 280.0);
 
-                // Right Bento Card: Mod Loader & Native Compiler Telemetry
-                if has_two_cols && right_w > 140.0 {
-                    let rx = content_x + left_w + bento_gap;
-                    ui.m3_tonal_card(rx, bento_y, right_w, bento_h, 6.0, false);
-                    ui.stroke_rounded(rx, bento_y, right_w, bento_h, 6.0, 2.0, my3_border());
-                    ui.rounded(rx + 14.0, bento_y + 10.0, 28.0, 28.0, 6.0, my3_accent_soft());
-                    ui.icon(Icon::Terminal, rx + 20.0, bento_y + 16.0, 16.0, my3_accent());
-                    let rt_hdr = ui.fit_text(
+                    let ver_r = [content_x + 10.0, dock_y + 9.0, sel_w, dock_h - 18.0];
+                    ui.rounded(ver_r[0], ver_r[1], ver_r[2], ver_r[3], 2.0, my3_card_bg());
+                    ui.stroke_rounded(ver_r[0], ver_r[1], ver_r[2], ver_r[3], 2.0, 1.0, my3_border());
+                    ui.draw_grass_block_icon(ver_r[0] + 10.0, ver_r[1] + 10.0, 28.0);
+                    let v_name = ui.fit_text(
                         Face::SemiBold,
-                        12.5,
-                        "Creeper Mod Engine",
-                        right_w - 54.0,
+                        13.0,
+                        &dock_ver_title,
+                        ver_r[2] - 66.0,
                     );
-                    ui.text(Face::SemiBold, 12.5, rx + 48.0, bento_y + 10.0, my3_text(), &rt_hdr);
-                    let rt_sub = ui.fit_text(
+                    ui.text(Face::SemiBold, 13.0, ver_r[0] + 46.0, ver_r[1] + 6.0, my3_text(), &v_name);
+                    let v_sub = ui.fit_text(
                         Face::Regular,
                         10.5,
-                        "Official Creeper Mods • In-Process Engine",
-                        right_w - 54.0,
+                        &dock_ver_sub,
+                        ver_r[2] - 66.0,
                     );
-                    ui.text(Face::Regular, 10.5, rx + 48.0, bento_y + 25.0, my3_accent(), &rt_sub);
+                    ui.text(
+                        Face::Regular,
+                        10.5,
+                        ver_r[0] + 46.0,
+                        ver_r[1] + 25.0,
+                        my3_muted(),
+                        &v_sub,
+                    );
+                    ui.icon(
+                        Icon::ChevronDown,
+                        ver_r[0] + ver_r[2] - 22.0,
+                        ver_r[1] + 18.0,
+                        12.0,
+                        my3_muted(),
+                    );
+                    self.targets.push((ver_r, Action::OpenVersionPicker));
 
-                    let active_mods = self
-                        .catalog
-                        .local
-                        .iter()
-                        .filter(|i| {
-                            i.kind == horizon_client::content_files::Kind::Mods && i.enabled
-                        })
-                        .count()
-                        + self.catalog.bundled_enabled.len();
-                    let active_shaders = self
-                        .catalog
-                        .local
-                        .iter()
-                        .filter(|i| {
-                            i.kind == horizon_client::content_files::Kind::Shaders && i.enabled
-                        })
-                        .count();
-                    let stat1 = ui.fit_text(
-                        Face::Medium,
-                        11.2,
-                        &format!("• Active Profile Mods: {active_mods} enabled (.hmod)"),
-                        right_w - 28.0,
-                    );
-                    let stat2 = ui.fit_text(
-                        Face::Medium,
-                        11.2,
-                        &format!(
-                            "• Shaders: {} active • 60 Built-in Mods Ready",
-                            active_shaders
-                        ),
-                        right_w - 28.0,
-                    );
-                    ui.text(Face::Medium, 11.2, rx + 14.0, bento_y + 45.0, my3_text(), &stat1);
-                    if bento_h >= 118.0 {
-                        ui.text(
-                            Face::Medium,
-                            11.2,
-                            rx + 14.0,
-                            bento_y + 63.0,
-                            my3_muted(),
-                            &stat2,
+                    let play_x = if inst_w > 0.0 {
+                        content_x + sel_w + (content_w - sel_w - inst_w - play_w) * 0.5
+                    } else {
+                        content_x + content_w - play_w - 10.0
+                    };
+                    let play_r = [play_x, dock_y + 8.0, play_w, dock_h - 16.0];
+                    ui.mc_play_button(play_r, play_label, !is_launching);
+                    self.targets.push((play_r, Action::Play));
+
+                    if inst_w > 0.0 {
+                        let inst_r = [
+                            content_x + content_w - inst_w - 10.0,
+                            dock_y + 9.0,
+                            inst_w,
+                            dock_h - 18.0,
+                        ];
+                        button(
+                            &mut ui,
+                            &mut self.targets,
+                            inst_r,
+                            "All Versions",
+                            Action::Page(Page::Versions),
+                            false,
                         );
                     }
-
-                    let act_y = bento_y + bento_h - 42.0;
-                    let act_w = ((right_w - 34.0) * 0.5).max(58.0);
-                    button(
-                        &mut ui,
-                        &mut self.targets,
-                        [rx + 14.0, act_y, act_w, 34.0],
-                        "Installed Mods",
-                        Action::Page(Page::Installed),
-                        true,
-                    );
-                    button(
-                        &mut ui,
-                        &mut self.targets,
-                        [rx + 20.0 + act_w, act_y, act_w, 34.0],
-                        "Browse Mods",
-                        Action::Page(Page::Mods),
-                        false,
-                    );
                 }
             }
+        } else if page == Page::Versions {
+            self.draw_versions_page(&mut ui, content_x, content_w, h, compact, page_slide_y);
         } else if page == Page::Skins {
             self.wardrobe.draw(
                 &mut ui,
@@ -2108,11 +1926,12 @@ impl Launcher {
                 self.catalog.scroll,
                 content_x,
                 content_w,
-                62.0 + slide_y,
+                62.0 + page_slide_y,
             );
             self.list_view = Some(self.wardrobe.view);
             self.catalog.scroll = self.catalog.scroll.min(self.wardrobe.view[2]);
         } else if page.is_catalog() {
+            let slide_y = page_slide_y;
             let header_y = 62.0 + slide_y;
             ui.text(
                 Face::SemiBold,
@@ -2585,17 +2404,17 @@ impl Launcher {
                 &fitted_page_info,
             );
         } else if page == Page::Compiler {
-            self.draw_compiler_page(&mut ui, content_x, content_w, h, compact, slide_y);
+            self.draw_compiler_page(&mut ui, content_x, content_w, h, compact, page_slide_y);
         } else if page == Page::Installed {
-            self.draw_installed(&mut ui, content_x, content_w, h, compact, slide_y);
+            self.draw_installed(&mut ui, content_x, content_w, h, compact, page_slide_y);
         } else {
             self.draw_settings_page(
-                &mut ui, content_x, content_w, h, compact, slide_y, ime_top_dp,
+                &mut ui, content_x, content_w, h, compact, page_slide_y, ime_top_dp,
             );
         }
 
         // Bottom status strip when not in a full-screen progress dialog.
-        let in_progress_dialog = (page == Page::Play && self.worker.is_some())
+        let in_progress_dialog = self.worker.is_some()
             || (self.catalog.downloading.is_some() && self.catalog.busy());
         if !in_progress_dialog {
             let show_corner_links = page == Page::Settings
@@ -5097,6 +4916,290 @@ impl Launcher {
         );
     }
 
+    /// Clean Official Minecraft Launcher Installations view: search & download
+    /// any Java Edition version from Old Alpha/Beta up to Latest Release/Snapshot.
+    fn draw_versions_page(
+        &mut self,
+        ui: &mut Ui,
+        content_x: f32,
+        content_w: f32,
+        h: f32,
+        compact: bool,
+        slide_y: f32,
+    ) {
+        let header_y = 60.0 + slide_y;
+        ui.text(
+            Face::SemiBold,
+            20.0,
+            content_x,
+            header_y,
+            my3_text(),
+            "Installations",
+        );
+
+        let refresh_w = 104.0;
+        let refresh_label = if self.version_catalog_loading {
+            "Syncing..."
+        } else {
+            "Refresh"
+        };
+        button(
+            ui,
+            &mut self.targets,
+            [content_x + content_w - refresh_w, header_y - 2.0, refresh_w, 30.0],
+            refresh_label,
+            Action::RefreshVersionCatalog,
+            false,
+        );
+
+        let sub = format!(
+            "Selected: {} • Rust 26.3 engine (other versions add Texture/Sound packs on 26.3)",
+            self.catalog.config.selected_mc_version
+        );
+        let fitted_sub = ui.fit_text(
+            Face::Regular,
+            11.8,
+            &sub,
+            (content_w - refresh_w - 12.0).max(80.0),
+        );
+        ui.text(
+            Face::Regular,
+            11.8,
+            content_x,
+            header_y + 24.0,
+            my3_muted(),
+            &fitted_sub,
+        );
+
+        // Search input row
+        let search_y = header_y + 46.0;
+        let search_r = ui.text_field(
+            content_x,
+            search_y,
+            content_w,
+            34.0,
+            "",
+            &self.catalog.version_query,
+            "Search version (e.g. 26.3, 1.21.4, 1.12.2, 1.8.9, b1.7.3, a1.2.6)...",
+            self.catalog.editing == Some("version_search"),
+        );
+        self.targets.push((search_r, Action::Field("version_search")));
+
+        // Filter chips: Snapshots | Old Alpha/Beta | Downloaded Only
+        let chip_y = search_y + 42.0;
+        let mut chip_x = content_x;
+        let cfg = &self.catalog.config;
+        for (lbl, act, active) in [
+            (
+                "Snapshots",
+                Action::ToggleVersionFilterSnapshots,
+                cfg.versions_show_snapshots,
+            ),
+            (
+                "Old Alpha / Beta",
+                Action::ToggleVersionFilterHistorical,
+                cfg.versions_show_historical,
+            ),
+            (
+                "Downloaded",
+                Action::ToggleVersionFilterDownloaded,
+                cfg.versions_downloaded_only,
+            ),
+        ] {
+            let cw = (ui.measure(Face::SemiBold, 11.5, lbl) + 28.0).min(content_w * 0.45);
+            if chip_x + cw > content_x + content_w + 2.0 {
+                break;
+            }
+            let r = [chip_x, chip_y, cw, 28.0];
+            ui.m3_filter_chip(r, lbl, active, None);
+            self.targets.push((r, act));
+            chip_x += cw + 8.0;
+        }
+
+        let filtered = self.version_catalog.filtered(
+            &self.home,
+            &self.catalog.version_query,
+            cfg.versions_show_snapshots,
+            cfg.versions_show_historical,
+            cfg.versions_downloaded_only,
+        );
+        self.version_displayed_ids = filtered.iter().map(|e| e.id.clone()).collect();
+
+        let top = chip_y + 36.0;
+        let bottom = h - 48.0;
+        let row_h = 66.0;
+        let max_scroll = (filtered.len() as f32 * row_h - (bottom - top)).max(0.0);
+        self.catalog.scroll = self.catalog.scroll.clamp(0.0, max_scroll);
+        self.list_view = Some([top, bottom, max_scroll]);
+
+        let game_home = self.catalog.config.game_home(&self.home);
+        ui.set_clip(Some([
+            content_x - 2.0,
+            top,
+            content_w + 4.0,
+            (bottom - top).max(1.0),
+        ]));
+
+        if filtered.is_empty() {
+            ui.text_clipped(
+                Face::Regular,
+                13.5,
+                content_x + 8.0,
+                top + 16.0,
+                content_w - 16.0,
+                my3_muted(),
+                "No versions match this filter. Clear search or enable Snapshots / Old Alpha / Beta.",
+            );
+        }
+
+        for (i, entry) in filtered.iter().enumerate() {
+            let y = top + i as f32 * row_h - self.catalog.scroll;
+            if y + row_h < top || y > bottom {
+                continue;
+            }
+            let card_h = row_h - 6.0;
+            let is_selected = self.catalog.config.selected_mc_version == entry.id;
+            let is_ready = if entry.is_native_engine() {
+                horizon_client::official_install::ready(&self.home)
+            } else {
+                horizon_client::version_catalog::is_version_downloaded(&self.home, &entry.id)
+            };
+            let has_pack = !entry.is_native_engine()
+                && is_ready
+                && horizon_client::version_catalog::has_asset_pack(&game_home, &entry.id);
+            let pack_enabled = has_pack
+                && horizon_client::version_catalog::is_asset_pack_enabled(&game_home, &entry.id);
+
+            ui.rounded(
+                content_x,
+                y,
+                content_w,
+                card_h,
+                6.0,
+                if is_selected {
+                    my3_nav_active()
+                } else {
+                    my3_card_bg()
+                },
+            );
+            ui.stroke_rounded(
+                content_x,
+                y,
+                content_w,
+                card_h,
+                6.0,
+                if is_selected { 2.0 } else { 1.0 },
+                if is_selected {
+                    my3_accent()
+                } else {
+                    my3_border()
+                },
+            );
+
+            ui.draw_grass_block_icon(content_x + 12.0, y + (card_h - 30.0) * 0.5, 30.0);
+
+            // Right-side action buttons
+            let mut right_x = content_x + content_w - 10.0;
+            let btn_h = 30.0;
+            let btn_y = y + (card_h - btn_h) * 0.5;
+
+            if !entry.is_native_engine() && is_ready {
+                let del_w = 50.0;
+                right_x -= del_w;
+                if let Some(c) = ui.clip_rect([right_x, btn_y, del_w, btn_h]) {
+                    button(
+                        ui,
+                        &mut self.targets,
+                        c,
+                        "Del",
+                        Action::DeleteCatalogVersion(i),
+                        false,
+                    );
+                    self.list_targets.push((c, Action::DeleteCatalogVersion(i)));
+                }
+                right_x -= 6.0;
+
+                if has_pack {
+                    let pack_w = if compact { 82.0 } else { 96.0 };
+                    right_x -= pack_w;
+                    let pack_lbl = if pack_enabled {
+                        "Assets ON"
+                    } else {
+                        "Assets OFF"
+                    };
+                    if let Some(c) = ui.clip_rect([right_x, btn_y, pack_w, btn_h]) {
+                        button(
+                            ui,
+                            &mut self.targets,
+                            c,
+                            pack_lbl,
+                            Action::ToggleVersionAssets(i),
+                            pack_enabled,
+                        );
+                        self.list_targets.push((c, Action::ToggleVersionAssets(i)));
+                    }
+                    right_x -= 6.0;
+                }
+            }
+
+            let primary_w = if compact { 82.0 } else { 96.0 };
+            right_x -= primary_w;
+            if is_ready {
+                let lbl = if is_selected { "Selected" } else { "Select" };
+                if let Some(c) = ui.clip_rect([right_x, btn_y, primary_w, btn_h]) {
+                    button(
+                        ui,
+                        &mut self.targets,
+                        c,
+                        lbl,
+                        Action::SelectCatalogVersion(i),
+                        is_selected,
+                    );
+                    self.list_targets.push((c, Action::SelectCatalogVersion(i)));
+                }
+            } else if let Some(c) = ui.clip_rect([right_x, btn_y, primary_w, btn_h]) {
+                button(
+                    ui,
+                    &mut self.targets,
+                    c,
+                    "Download",
+                    Action::DownloadCatalogVersion(i),
+                    true,
+                );
+                self.list_targets.push((c, Action::DownloadCatalogVersion(i)));
+            }
+
+            let text_x = content_x + 52.0;
+            let text_w = (right_x - text_x - 10.0).max(60.0);
+            let title_str = if entry.is_native_engine() {
+                format!("{} — Native Engine", entry.id)
+            } else {
+                format!("{} • {}", entry.id, entry.kind.label())
+            };
+            let fit_title = ui.fit_text(Face::SemiBold, 14.5, &title_str, text_w);
+            ui.text(Face::SemiBold, 14.5, text_x, y + 9.0, my3_text(), &fit_title);
+
+            let detail = if entry.is_native_engine() {
+                if is_ready {
+                    "Installed • Runs natively on Creeper Android engine".to_owned()
+                } else {
+                    "Official Java Edition 26.3 • Tap Download to install".to_owned()
+                }
+            } else if is_ready {
+                format!("{} • Downloaded (JAR + Assets)", entry.release_date())
+            } else {
+                format!(
+                    "{} • Mojang archive (client.jar + assets)",
+                    entry.release_date()
+                )
+            };
+            let fit_det = ui.fit_text(Face::Regular, 11.5, &detail, text_w);
+            ui.text(Face::Regular, 11.5, text_x, y + 32.0, my3_muted(), &fit_det);
+        }
+
+        ui.set_clip(None);
+    }
+
     /// Revamped Settings tab matching `45062.jpg` with 2-column MY3 category cards
     /// and dedicated sub-pages for Video, Launcher, Controls, Experimental, and Diagnostics.
     #[allow(clippy::too_many_arguments)]
@@ -5121,7 +5224,7 @@ impl Launcher {
                 "Settings",
             );
 
-            let cards: [(Icon, &str, &str, Action); 6] = [
+            let cards: [(Icon, &str, &str, Action); 7] = [
                 (
                     Icon::Monitor,
                     "Video Settings",
@@ -5158,24 +5261,45 @@ impl Launcher {
                     "Microsoft, Ely.by & offline player profiles",
                     Action::SettingsCat(SettingsCategory::Account),
                 ),
+                (
+                    Icon::Mods,
+                    "Add-ons, Mods & Files",
+                    "Installed mods, resource packs, shaders, compiler & files",
+                    Action::Page(Page::Installed),
+                ),
             ];
 
             let grid_top = 98.0 + slide_y;
             let gap_x = 14.0;
-            let gap_y = 12.0;
+            let gap_y = 10.0;
             let cols = if compact { 1 } else { 2 };
             let card_w = if cols == 2 {
                 (content_w - gap_x) * 0.5
             } else {
                 content_w
             };
-            let card_h = ((h - grid_top - 52.0 - gap_y * 2.0) / 3.0).clamp(68.0, 92.0);
+            let rows = cards.len().div_ceil(cols);
+            let view_bottom = h - 46.0;
+            let card_h = ((view_bottom - grid_top - gap_y * 3.0) / 4.0).clamp(58.0, 82.0);
+            let total_h = rows as f32 * card_h + (rows.saturating_sub(1)) as f32 * gap_y;
+            let max_scroll = (total_h - (view_bottom - grid_top)).max(0.0);
+            self.catalog.scroll = self.catalog.scroll.clamp(0.0, max_scroll);
+            self.list_view = Some([grid_top, view_bottom, max_scroll]);
+            ui.set_clip(Some([
+                content_x - 2.0,
+                grid_top,
+                content_w + 4.0,
+                (view_bottom - grid_top).max(1.0),
+            ]));
 
             for (idx, (icon, title, subtitle, action)) in cards.into_iter().enumerate() {
                 let col = idx % cols;
                 let row = idx / cols;
                 let cx = content_x + col as f32 * (card_w + gap_x);
-                let cy = grid_top + row as f32 * (card_h + gap_y);
+                let cy = grid_top + row as f32 * (card_h + gap_y) - self.catalog.scroll;
+                if cy + card_h < grid_top || cy > view_bottom {
+                    continue;
+                }
                 let rect = [cx, cy, card_w, card_h];
 
                 ui.rounded(cx, cy, card_w, card_h, 8.0, my3_card_bg());
@@ -5221,9 +5345,12 @@ impl Launcher {
                     &fitted_sub,
                 );
 
-                self.list_targets.push((rect, action));
-                self.targets.push((rect, action));
+                if let Some(c) = ui.clip_rect(rect) {
+                    self.list_targets.push((c, action));
+                    self.targets.push((c, action));
+                }
             }
+            ui.set_clip(None);
             return;
         }
 
@@ -7105,12 +7232,22 @@ impl Launcher {
             Some(Action::PauseInstall) => {
                 let next = !self.install_paused.load(Ordering::Relaxed);
                 self.install_paused.store(next, Ordering::Relaxed);
+                if next {
+                    let title = self
+                        .version_download_target
+                        .as_deref()
+                        .map(|v| format!("Minecraft {v}"))
+                        .unwrap_or_else(|| "Minecraft 26.3".into());
+                    crate::platform::set_background_download(true, &title, "Download paused", 0);
+                }
             }
             Some(Action::CancelInstall) => {
                 self.install_cancelled.store(true, Ordering::Relaxed);
                 self.install_paused.store(false, Ordering::Relaxed);
                 self.worker = None;
-                self.catalog.status = "Game preparation cancelled.".into();
+                self.version_download_target = None;
+                crate::platform::set_background_download(false, "", "", 0);
+                self.catalog.status = "Download cancelled.".into();
             }
             Some(Action::PauseCatalogDownload) => {
                 self.catalog.toggle_pause();
@@ -7909,6 +8046,7 @@ impl Launcher {
                         &self.catalog.config.microsoft_client_id,
                     );
                 }
+                self.chooser = None;
                 self.catalog.editing = None;
                 self.catalog.project_modal = None;
                 self.catalog.modal_worker = None;
@@ -8000,6 +8138,7 @@ impl Launcher {
                     "theme_grad_mid" => &self.catalog.config.theme.gradient_mid_hex,
                     "theme_grad_end" => &self.catalog.config.theme.gradient_end_hex,
                     "installed_search" => &self.catalog.installed_query,
+                    "version_search" => &self.catalog.version_query,
                     "compiler_query" => &self.catalog.compiler_query,
                     "fm_rename" | "fm_new_folder" => &self.catalog.fm_input_text,
                     _ => &self.catalog.query,
@@ -8694,6 +8833,93 @@ impl Launcher {
                 self.catalog.fm_modal = None;
                 self.catalog.editing = None;
                 crate::platform::hide();
+            }
+            Some(Action::OpenVersionPicker) => {
+                self.open_chooser(super::chooser::Kind::McVersion);
+            }
+            Some(Action::ChooseQuickVersion(i)) => {
+                self.chooser = None;
+                if let Some(id) = self.chooser_version_ids.get(i).cloned() {
+                    self.catalog.config.selected_mc_version = id.clone();
+                    self.catalog.config.save(&self.home)?;
+                    let ready = self.selected_version_ready();
+                    self.catalog.status = if ready {
+                        format!("Selected Minecraft {id}. Press PLAY to launch.")
+                    } else {
+                        format!("Selected Minecraft {id}. Press DOWNLOAD to fetch.")
+                    };
+                }
+            }
+            Some(Action::SelectCatalogVersion(i)) => {
+                if let Some(id) = self.version_displayed_ids.get(i).cloned() {
+                    self.catalog.config.selected_mc_version = id.clone();
+                    self.catalog.config.save(&self.home)?;
+                    self.catalog.page = Page::Play;
+                    self.catalog.scroll = 0.0;
+                    self.catalog.status = format!("Selected Minecraft {id}.");
+                }
+            }
+            Some(Action::DownloadCatalogVersion(i)) => {
+                if let Some(id) = self.version_displayed_ids.get(i).cloned() {
+                    self.catalog.config.selected_mc_version = id.clone();
+                    self.catalog.config.save(&self.home)?;
+                    self.start_version_download(&id)?;
+                }
+            }
+            Some(Action::ToggleVersionAssets(i)) => {
+                if let Some(id) = self.version_displayed_ids.get(i).cloned() {
+                    let game_home = self.catalog.config.game_home(&self.home);
+                    let enabled =
+                        horizon_client::version_catalog::is_asset_pack_enabled(&game_home, &id);
+                    let now_enabled = horizon_client::version_catalog::set_asset_pack_enabled(
+                        &game_home,
+                        &id,
+                        !enabled,
+                    )?;
+                    self.catalog.refresh(&self.home);
+                    self.catalog.status = format!(
+                        "Minecraft {id} resource pack {}.",
+                        if now_enabled { "enabled" } else { "disabled" }
+                    );
+                }
+            }
+            Some(Action::DeleteCatalogVersion(i)) => {
+                if let Some(id) = self.version_displayed_ids.get(i).cloned() {
+                    let game_home = self.catalog.config.game_home(&self.home);
+                    horizon_client::version_catalog::delete_downloaded_version(
+                        &self.home,
+                        &game_home,
+                        &id,
+                    )?;
+                    if self.catalog.config.selected_mc_version == id {
+                        self.catalog.config.selected_mc_version =
+                            horizon_client::version_catalog::NATIVE_ENGINE_VERSION.into();
+                        self.catalog.config.save(&self.home)?;
+                    }
+                    self.catalog.refresh(&self.home);
+                    self.catalog.status = format!("Removed Minecraft {id} files.");
+                }
+            }
+            Some(Action::RefreshVersionCatalog) => {
+                self.refresh_version_catalog();
+            }
+            Some(Action::ToggleVersionFilterSnapshots) => {
+                self.catalog.config.versions_show_snapshots =
+                    !self.catalog.config.versions_show_snapshots;
+                self.catalog.scroll = 0.0;
+                self.catalog.config.save(&self.home)?;
+            }
+            Some(Action::ToggleVersionFilterHistorical) => {
+                self.catalog.config.versions_show_historical =
+                    !self.catalog.config.versions_show_historical;
+                self.catalog.scroll = 0.0;
+                self.catalog.config.save(&self.home)?;
+            }
+            Some(Action::ToggleVersionFilterDownloaded) => {
+                self.catalog.config.versions_downloaded_only =
+                    !self.catalog.config.versions_downloaded_only;
+                self.catalog.scroll = 0.0;
+                self.catalog.config.save(&self.home)?;
             }
             None => {}
         }

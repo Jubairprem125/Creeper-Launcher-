@@ -1912,9 +1912,13 @@ impl UiResources {
     /// From a resource root layering packs over `defaults`, the game's own
     /// resources (`root` itself when no pack is on).
     pub fn load(root: &std::path::Path, defaults: &std::path::Path) -> Result<Self> {
+        let mut panorama = horizon_client::gfx::panorama::Faces::load(root);
+        if panorama.size <= 1 && root != defaults {
+            panorama = horizon_client::gfx::panorama::Faces::load(defaults);
+        }
         Ok(Self {
             atlas: HudAtlas::build_over(root, defaults)?,
-            panorama: Arc::new(horizon_client::gfx::panorama::Faces::load(root)),
+            panorama: Arc::new(panorama),
             sounds: Some(horizon_client::sound_events::SoundRegistry::load(root)),
         })
     }
@@ -16481,7 +16485,7 @@ impl Game<'_> {
 }
 impl ApplicationHandler for Game<'_> {
     #[cfg(target_os = "android")]
-    fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
+    fn suspended(&mut self, event_loop: &ActiveEventLoop) {
         // Android may recreate the surface while the IME changes window size.
         // Preserve the text session; Android hides its window on real backgrounding.
         self.android_release_touch_keys(true);
@@ -16494,6 +16498,13 @@ impl ApplicationHandler for Game<'_> {
         }
         if let Some(renderer) = &mut self.renderer {
             renderer.suspend_surface();
+        }
+        self.android_sync_background_multiplayer();
+        if self.title.is_none() && (self.remote.is_some() || self.is_published()) {
+            self.previous = Instant::now();
+            event_loop.set_control_flow(ControlFlow::WaitUntil(
+                Instant::now() + Duration::from_millis(50),
+            ));
         }
     }
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
@@ -18607,11 +18618,90 @@ impl Game<'_> {
     }
     /// The loop ended: close the pads' output, save the world, write the perf report.
     pub(super) fn shut_down(&mut self) {
+        #[cfg(target_os = "android")]
+        crate::platform::set_background_multiplayer(false, "");
         self.pad_close_output();
         if let Err(e) = self.save_for_exit() {
             log::warn!("Horizon: failed to save the world on exit: {e}");
         }
         self.finish_perf();
+    }
+    #[cfg(target_os = "android")]
+    fn android_sync_background_multiplayer(&self) {
+        let active = self.title.is_none()
+            && ((self.remote.is_some() && self.integrated.is_none()) || self.is_published());
+        if active {
+            let server = self
+                .remote
+                .as_ref()
+                .map(|r| r.session.address.as_str())
+                .unwrap_or("LAN World");
+            crate::platform::set_background_multiplayer(true, server);
+        } else {
+            crate::platform::set_background_multiplayer(false, "");
+        }
+    }
+    /// Keeps multiplayer network packets, pings, and 20 TPS client ticks running
+    /// when Android pauses or destroys the rendering surface in the background.
+    #[cfg(target_os = "android")]
+    fn android_background_step(&mut self, event_loop: &dyn EventLoopCtl) -> bool {
+        let surface_suspended = self.renderer.as_ref().is_some_and(|r| r.suspended);
+        let title_reconnecting = self.title.as_ref().is_some_and(|t| {
+            matches!(
+                &t.mode,
+                horizon_client::title::Mode::Multiplayer(
+                    horizon_client::multiplayer::Screen::Disconnected { .. }
+                )
+            )
+        });
+        let multiplayer_active = self.remote.is_some() || self.is_published();
+        let redraw_stalled = (multiplayer_active || title_reconnecting)
+            && self.previous.elapsed() >= Duration::from_millis(120);
+        if !surface_suspended && !redraw_stalled {
+            return false;
+        }
+        if !multiplayer_active && !title_reconnecting {
+            if self.pending_save.is_none()
+                && self.pending_entry.is_none()
+                && self.creation_job.is_none()
+            {
+                event_loop.set_control_flow(ControlFlow::Wait);
+                return true;
+            }
+            return false;
+        }
+        if let Err(e) = self.poll_remote() {
+            log::warn!("Horizon: {e}");
+        }
+        let now = Instant::now();
+        let elapsed = now.duration_since(self.previous).min(Duration::from_millis(250));
+        self.previous = now;
+        if title_reconnecting && self.remote.is_none() {
+            self.extras_frame(elapsed);
+        } else if self.remote.is_some() || self.is_published() {
+            let steps = self.clock.advance(elapsed);
+            for _ in 0..steps {
+                if self.title.is_none() && !self.pause {
+                    if let Err(e) = self.tick() {
+                        self.error = Some(e);
+                        self.exit_on_error(event_loop);
+                        return true;
+                    }
+                }
+                self.tick_sound_engine();
+                self.clock.record(Duration::ZERO);
+            }
+            self.pause = self.pauses_game();
+            if let Some(server) = &self.integrated {
+                server.set_paused(self.pause);
+            }
+            self.clock.end_frame(self.pause);
+        }
+        self.android_sync_background_multiplayer();
+        event_loop.set_control_flow(ControlFlow::WaitUntil(
+            Instant::now() + Duration::from_millis(50),
+        ));
+        true
     }
     /// winit's `about_to_wait`: what happens between frames (stop requests, the closing
     /// save, world entry, the control socket, pads), then the next frame.
@@ -18621,6 +18711,8 @@ impl Game<'_> {
         self.android_apply_display_scale();
         #[cfg(target_os = "android")]
         self.android_poll_keyboard();
+        #[cfg(target_os = "android")]
+        self.android_sync_background_multiplayer();
         #[cfg(target_os = "android")]
         if let Some(renderer) = &mut self.renderer {
             renderer.set_detailed_gpu_timing(
@@ -18673,6 +18765,10 @@ impl Game<'_> {
         self.tick_server_packs();
         self.poll_control(event_loop);
         if self.pending_save.is_some() {
+            return;
+        }
+        #[cfg(target_os = "android")]
+        if self.android_background_step(event_loop) {
             return;
         }
         self.poll_pads(event_loop);

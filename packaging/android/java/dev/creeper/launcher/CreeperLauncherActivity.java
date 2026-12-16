@@ -3,6 +3,8 @@ package dev.creeper.launcher;
 /** SAF result callback only. The native activity, UI and file operations stay Rust. */
 public final class CreeperLauncherActivity extends android.app.NativeActivity {
     private static final int REQUEST_MOD_PERMISSIONS = 3;
+    private static final int REQUEST_POST_NOTIFICATIONS = 4;
+    private static volatile boolean sNotificationPermissionPrompted = false;
     private static final String RELEASE_SIGNER =
             "b83e95a3ff2ff82509300f132506d61b1ca3572a61e80b8588f8be815f7b9b05";
     private boolean loaded;
@@ -190,8 +192,59 @@ public final class CreeperLauncherActivity extends android.app.NativeActivity {
 
     @Override protected void onDestroy() {
         unregisterPlatformListeners();
+        if (isFinishing()) {
+            CreeperBackgroundService.stopAll(this);
+        }
         surfaceHolder = null;
         super.onDestroy();
+    }
+
+    private static void maybeRequestNotifications(android.content.Context context) {
+        if (sNotificationPermissionPrompted || android.os.Build.VERSION.SDK_INT < 33) {
+            return;
+        }
+        if (!(context instanceof CreeperLauncherActivity)) {
+            return;
+        }
+        final CreeperLauncherActivity activity = (CreeperLauncherActivity) context;
+        sNotificationPermissionPrompted = true;
+        activity.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    String perm = "android.permission.POST_NOTIFICATIONS";
+                    if (activity.checkSelfPermission(perm)
+                            != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                        activity.requestPermissions(new String[]{perm}, REQUEST_POST_NOTIFICATIONS);
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+    }
+
+    public static void setBackgroundDownload(
+            android.content.Context context,
+            boolean active,
+            String title,
+            String detail,
+            int progressPct) {
+        if (active) {
+            maybeRequestNotifications(context);
+        }
+        CreeperBackgroundService.updateDownload(context, active, title, detail, progressPct);
+    }
+
+    public static void setBackgroundMultiplayer(
+            android.content.Context context, boolean active, String serverName) {
+        if (active) {
+            maybeRequestNotifications(context);
+        }
+        CreeperBackgroundService.updateMultiplayer(context, active, serverName);
+    }
+
+    public static void stopAllBackgroundServices(android.content.Context context) {
+        CreeperBackgroundService.stopAll(context);
     }
 
     @Override public void onConfigurationChanged(android.content.res.Configuration newConfig) {

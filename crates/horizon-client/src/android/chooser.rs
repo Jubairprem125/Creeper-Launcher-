@@ -18,6 +18,7 @@ pub(super) enum Kind {
     InputHost,
     UiScale,
     ControlProfile,
+    McVersion,
 }
 pub(super) struct Chooser {
     title: &'static str,
@@ -318,6 +319,93 @@ impl Launcher {
                             "Independent GoyControl presets stored in controls/goycontrol/. Default is protected."
                         }
                     },
+                    choices,
+                )
+            }
+            Kind::McVersion => {
+                let selected = c.selected_mc_version.clone();
+                let mut ids = Vec::new();
+                let mut choices = Vec::new();
+                let mut push_entry = |id: &str, title: String, desc: String| {
+                    if ids.iter().any(|existing: &String| existing == id) {
+                        return;
+                    }
+                    let idx = ids.len();
+                    ids.push(id.to_owned());
+                    choices.push((title, desc, Action::ChooseQuickVersion(idx), selected == id));
+                };
+
+                let native_ready = horizon_client::official_install::ready(&self.home);
+                push_entry(
+                    horizon_client::version_catalog::NATIVE_ENGINE_VERSION,
+                    format!(
+                        "{} — Native Engine",
+                        horizon_client::version_catalog::NATIVE_ENGINE_VERSION
+                    ),
+                    if native_ready {
+                        "Ready • Plays natively on Creeper Android engine".into()
+                    } else {
+                        "Official Java Edition 26.3 • Downloads & plays natively".into()
+                    },
+                );
+
+                // Include downloaded versions first so offline users see them immediately.
+                for entry in &self.version_catalog.versions {
+                    if entry.is_native_engine() {
+                        continue;
+                    }
+                    if horizon_client::version_catalog::is_version_downloaded(&self.home, &entry.id) {
+                        push_entry(
+                            &entry.id,
+                            format!("{} ({})", entry.id, entry.kind.label()),
+                            format!("Downloaded • {} • Asset pack available", entry.release_date()),
+                        );
+                    }
+                }
+
+                // Include the latest Mojang release and classic eras for one-tap access.
+                if !self.version_catalog.latest_release.is_empty()
+                    && let Some(entry) = self.version_catalog.find(&self.version_catalog.latest_release)
+                {
+                    let downloaded =
+                        horizon_client::version_catalog::is_version_downloaded(&self.home, &entry.id);
+                    push_entry(
+                        &entry.id,
+                        format!("Latest Release — {}", entry.id),
+                        if downloaded {
+                            format!("Downloaded • {}", entry.release_date())
+                        } else {
+                            format!("Release {} • Tap Download on Play screen", entry.release_date())
+                        },
+                    );
+                }
+
+                for popular in ["1.21.4", "1.20.4", "1.16.5", "1.12.2", "1.8.9", "b1.7.3", "a1.2.6"] {
+                    if let Some(entry) = self.version_catalog.find(popular) {
+                        let downloaded =
+                            horizon_client::version_catalog::is_version_downloaded(&self.home, &entry.id);
+                        push_entry(
+                            &entry.id,
+                            format!("{} — {}", entry.id, entry.kind.label()),
+                            if downloaded {
+                                format!("Downloaded • {}", entry.release_date())
+                            } else {
+                                format!("Released {} • Mojang archive", entry.release_date())
+                            },
+                        );
+                    }
+                }
+
+                self.chooser_version_ids = ids;
+                choices.push((
+                    "Browse all versions (Alpha to Latest)...".into(),
+                    "Open Installations to search & download Alpha, Beta, Release & Snapshot builds".into(),
+                    Action::Page(crate::catalog::Page::Versions),
+                    false,
+                ));
+                (
+                    "Select Minecraft Version",
+                    "Choose 26.3 Native Engine or any Java Edition version (old to latest).",
                     choices,
                 )
             }

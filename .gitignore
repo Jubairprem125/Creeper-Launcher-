@@ -1,0 +1,18 @@
+# Build output
+/target/
+/.local/
+/.gradle/
+/build/
+
+# Python caches
+__pycache__/
+*.py[cod]
+
+# Android packaging artifacts
+*.idsig
+*.apk
+
+# OS/editor noise
+.DS_Store
+Thumbs.db
+*.swp

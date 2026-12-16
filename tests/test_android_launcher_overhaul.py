@@ -336,9 +336,9 @@ class LauncherOverhaulTests(unittest.TestCase):
         self.assertIn("pub fn request_editor_back(&mut self) -> bool", editor)
         self.assertIn("Unsaved Layout Changes", touch_ui)
 
-        # Main Launcher "Launching..." state & Virtual Mouse Speed slider
+        # Main Launcher "LAUNCHING..." state & Virtual Mouse Speed slider
         self.assertIn("pub(super) launching: bool,", launcher)
-        self.assertIn('"Launching..."', launcher_pages)
+        self.assertIn('"LAUNCHING..."', launcher_pages)
         self.assertIn("pub mouse_speed_dragging: bool,", touch_ui)
 
 
@@ -757,9 +757,10 @@ class LauncherOverhaulTests(unittest.TestCase):
         self.assertIn("let total_dots_w = dot_sz * 3.0 + dot_gap * 2.0;", touch_ui)
         self.assertIn('"Send Key (Keyboard / Mouse / Action)"', touch_ui)
 
-        # 5. Homepage shows selected Renderer mode and downloaded version Changelogs
-        self.assertIn("Renderer: {}", launcher_pages)
-        self.assertIn("CHANGELOG — MINECRAFT 26.3 • CREEPER LAUNCHER", launcher_pages)
+        # 5. Homepage uses clean Official Minecraft Launcher layout with version picker and green Play CTA
+        self.assertIn("ui.draw_official_minecraft_hero(", launcher_pages)
+        self.assertIn("ui.mc_play_button(", launcher_pages)
+        self.assertIn("Action::OpenVersionPicker", launcher_pages)
 
         # 6. Duplicate control preset name confirmation dialog (Save to replace or Cancel)
         self.assertIn("pub duplicate_name_confirm_open: bool,", editor)
@@ -1317,10 +1318,11 @@ class LauncherOverhaulTests(unittest.TestCase):
         self.assertIn('if lower_fname.ends_with(".mrpack") || project.kind == Kind::Modpack {', cat_rs)
         self.assertIn("horizon_port_pack::android_port::port_modpack_natively(&downloaded, home, progress)", cat_rs)
 
-        # 4. Verify Compiler Tab removed from Page::ALL navigation, while backend types remain
+        # 4. Verify simple 4-tab Official Minecraft Launcher rail, while backend add-on & compiler types remain
         self.assertIn("pub enum CompilerMode", cat_rs)
         self.assertIn("Page::Compiler => \"Compiler\"", cat_rs)
-        self.assertIn("pub const ALL: [Self; 7] =", cat_rs)
+        self.assertIn("Page::Versions => \"Installations\",", cat_rs)
+        self.assertIn("pub const ALL: [Self; 4] =", cat_rs)
         self.assertIn("pub fn run_compiler_from_query(&mut self, home: &Path)", cat_rs)
         self.assertIn("pub fn run_compiler_on_local(&mut self, home: &Path, index: usize)", cat_rs)
         lp_rs = _read_repo_file("crates/horizon-client/src/android/launcher_pages.rs")
@@ -1370,13 +1372,63 @@ class LauncherOverhaulTests(unittest.TestCase):
         self.assertIn("fn resolve_and_port_modrinth_deps_recursive(", cat_rs)
         self.assertIn('.join("checks-1")', cat_rs)
 
-        # 3. Verify Jetpack Compose Material You Dashboard (Hero Split Button, 2-Column Bento Grid, Single Discord/GitHub, Stadium Nav Rail)
+        # 3. Verify Official Minecraft Launcher Play screen, Installations & Add-on sub-navigation
         lp_rs = _read_repo_file("crates/horizon-client/src/android/launcher_pages.rs")
-        self.assertIn("ui.m3_tonal_card(content_x, card_y, content_w, hero_h, 18.0, true);", lp_rs)
-        self.assertIn('"Creeper Mod Engine"', lp_rs)
-        self.assertIn('"Installed Mods"', lp_rs)
-        self.assertIn('"Browse Mods"', lp_rs)
+        self.assertIn("ui.draw_official_minecraft_hero(", lp_rs)
+        self.assertIn("ui.mc_play_button(", lp_rs)
+        self.assertIn("fn draw_versions_page(", lp_rs)
+        self.assertIn("if page.is_addon() && !self.catalog.busy()", lp_rs)
         self.assertIn('"Build Native .so"', lp_rs)
+
+    def test_official_minecraft_ui_version_catalog_and_background_services(self) -> None:
+        manifest = _read_repo_file("packaging/android/AndroidManifest.xml")
+        for perm in [
+            "android.permission.WAKE_LOCK",
+            "android.permission.FOREGROUND_SERVICE",
+            "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
+            "android.permission.POST_NOTIFICATIONS",
+            "dev.creeper.launcher.CreeperBackgroundService",
+        ]:
+            self.assertIn(perm, manifest)
+
+        bg_service = _read_repo_file("packaging/android/java/dev/creeper/launcher/CreeperBackgroundService.java")
+        for sym in [
+            "PARTIAL_WAKE_LOCK",
+            "WifiLock",
+            "FOREGROUND_SERVICE_TYPE_DATA_SYNC",
+            "updateDownload",
+            "updateMultiplayer",
+            "stopAll",
+        ]:
+            self.assertIn(sym, bg_service)
+
+        activity_java = _read_repo_file("packaging/android/java/dev/creeper/launcher/CreeperLauncherActivity.java")
+        self.assertIn("setBackgroundDownload", activity_java)
+        self.assertIn("setBackgroundMultiplayer", activity_java)
+        self.assertIn("CreeperBackgroundService.stopAll(this)", activity_java)
+
+        platform_rs = _read_repo_file("crates/horizon-client/src/android/platform.rs")
+        self.assertIn("pub fn set_background_download(", platform_rs)
+        self.assertIn("pub fn set_background_multiplayer(", platform_rs)
+        self.assertIn("pub fn stop_background_services()", platform_rs)
+
+        game_rs = _read_repo_file("crates/horizon-client/src/game.rs")
+        self.assertIn("fn android_sync_background_multiplayer(", game_rs)
+        self.assertIn("fn android_background_step(", game_rs)
+
+        version_catalog = _read_repo_file("crates/horizon-client/src/version_catalog.rs")
+        for sym in [
+            "pub enum VersionKind",
+            "pub struct VersionCatalog",
+            "pub fn download_version(",
+            "pub fn set_asset_pack_enabled(",
+            "pub fn delete_downloaded_version(",
+        ]:
+            self.assertIn(sym, version_catalog)
+
+        official_install = _read_repo_file("crates/horizon-client/src/official_install.rs")
+        self.assertIn("pub fn install_with_controls(", official_install)
+        self.assertIn('"Range"', official_install)
 
         compose_kt = _read_repo_file("packaging/android/compose/CreeperComposeLauncher.kt")
         self.assertIn("fun rememberPixelifySansFontFamily(", compose_kt)

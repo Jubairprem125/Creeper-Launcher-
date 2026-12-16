@@ -9,7 +9,7 @@ use std::{
     path::{Component, Path, PathBuf},
     sync::{
         Mutex, OnceLock,
-        atomic::{AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
 };
 
@@ -105,7 +105,7 @@ fn cleanup_completed_downloads_inner(home: &Path) -> Result<()> {
     cleanup_system_download_cache()
 }
 
-fn official_url(text: &str) -> Result<()> {
+pub(crate) fn official_url(text: &str) -> Result<()> {
     let url = url::Url::parse(text)?;
     if url.scheme() != "https"
         || !url.username().is_empty()
@@ -127,7 +127,7 @@ fn official_url(text: &str) -> Result<()> {
     Ok(())
 }
 
-fn agent() -> ureq::Agent {
+pub(crate) fn agent() -> ureq::Agent {
     // Thousands of sound objects share a host; retain pooled TLS connections.
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
     AGENT
@@ -143,9 +143,9 @@ fn agent() -> ureq::Agent {
 
 // Metadata requests need the same transient-network recovery as asset files.
 // Retry on the installer worker, retaining completed files for the next attempt.
-fn metadata_bytes(url: &str) -> Result<Vec<u8>> {
+pub(crate) fn metadata_bytes(url: &str) -> Result<Vec<u8>> {
     official_url(url)?;
-    for attempt in 0..3 {
+    for attempt in 0..5 {
         let result = (|| -> Result<Vec<u8>> {
             let mut bytes = Vec::new();
             agent()
@@ -156,10 +156,10 @@ fn metadata_bytes(url: &str) -> Result<Vec<u8>> {
                 .read_to_end(&mut bytes)?;
             Ok(bytes)
         })();
-        if result.is_ok() || attempt == 2 {
+        if result.is_ok() || attempt == 4 {
             return result;
         }
-        std::thread::sleep(std::time::Duration::from_millis(500 * (attempt + 1)));
+        std::thread::sleep(std::time::Duration::from_millis(500 * (attempt + 1).min(4)));
     }
     unreachable!()
 }
@@ -167,7 +167,7 @@ fn json(url: &str) -> Result<Value> {
     Ok(serde_json::from_slice(&metadata_bytes(url)?)?)
 }
 
-fn hash(mut file: impl Read) -> Result<String> {
+pub(crate) fn hash(mut file: impl Read) -> Result<String> {
     let mut digest = Sha1::new();
     let mut buffer = [0; 65536];
     loop {
@@ -180,15 +180,15 @@ fn hash(mut file: impl Read) -> Result<String> {
     Ok(format!("{:x}", digest.finalize()))
 }
 
-struct Download {
-    url: String,
-    sha1: String,
-    size: u64,
-    path: PathBuf,
+pub(crate) struct Download {
+    pub url: String,
+    pub sha1: String,
+    pub size: u64,
+    pub path: PathBuf,
 }
 
 impl Download {
-    fn from(value: &Value, path: PathBuf) -> Result<Self> {
+    pub(crate) fn from(value: &Value, path: PathBuf) -> Result<Self> {
         let file = Self {
             url: value["url"].as_str().ok_or("Missing download URL")?.into(),
             sha1: value["sha1"]
@@ -207,11 +207,32 @@ impl Download {
         }
         Ok(file)
     }
+    fn wait_pause(paused: Option<&AtomicBool>, cancelled: Option<&AtomicBool>) -> Result<()> {
+        if cancelled.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            return Err("Download cancelled".into());
+        }
+        while paused.is_some_and(|p| p.load(Ordering::Relaxed)) {
+            if cancelled.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                return Err("Download cancelled".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        Ok(())
+    }
     fn get(&self) -> Result<()> {
+        self.get_with_controls(None, None, &|_| {})
+    }
+    pub(crate) fn get_with_controls(
+        &self,
+        paused: Option<&AtomicBool>,
+        cancelled: Option<&AtomicBool>,
+        on_chunk: &dyn Fn(u64),
+    ) -> Result<()> {
         // Keep the opened inode while checking it: Android may unlink cache
         // entries between metadata, checksum validation and preparation.
         match fs::File::open(&self.path) {
             Ok(file) if file.metadata()?.len() == self.size && hash(&file)? == self.sha1 => {
+                on_chunk(self.size);
                 return Ok(());
             }
             Ok(_) => {}
@@ -225,44 +246,83 @@ impl Download {
             }
         }
         let partial = self.path.with_extension("partial");
-        for attempt in 0..3 {
-            let result = (|| -> Result<()> {
-                // Recreate on every retry, not only before the first attempt.
+        for attempt in 0..6u64 {
+            Self::wait_pause(paused, cancelled)?;
+            let existing = fs::metadata(&partial).map(|m| m.len()).unwrap_or(0);
+            let resume_from = if existing > 0 && existing < self.size {
+                existing
+            } else {
+                0
+            };
+            let result = (|| -> Result<bool> {
                 fs::create_dir_all(self.path.parent().ok_or("Missing download directory")?)?;
-                let mut input = agent()
-                    .get(&self.url)
-                    .call()?
-                    .into_reader()
-                    .take(self.size + 1);
-                let mut output = fs::File::create(&partial)?;
-                let count = std::io::copy(&mut input, &mut output)?;
+                let mut req = agent().get(&self.url);
+                if resume_from > 0 {
+                    req = req.set("Range", &format!("bytes={resume_from}-"));
+                }
+                let resp = req.call()?;
+                let status = resp.status();
+                let appending = resume_from > 0 && status == 206;
+                let mut output = if appending {
+                    fs::OpenOptions::new().append(true).open(&partial)?
+                } else {
+                    fs::File::create(&partial)?
+                };
+                let mut count = if appending { resume_from } else { 0 };
+                if appending {
+                    on_chunk(resume_from);
+                }
+                let mut input = resp.into_reader().take(self.size.saturating_sub(count) + 1);
+                let mut buf = [0u8; 65536];
+                loop {
+                    Self::wait_pause(paused, cancelled)?;
+                    let n = input.read(&mut buf)?;
+                    if n == 0 {
+                        break;
+                    }
+                    output.write_all(&buf[..n])?;
+                    count += n as u64;
+                    on_chunk(n as u64);
+                }
                 output.flush()?;
                 drop(output);
                 if count != self.size || hash(fs::File::open(&partial)?)? != self.sha1 {
-                    return Err("Mojang file checksum or size mismatch".into());
+                    return Ok(false);
                 }
                 fs::rename(&partial, &self.path)?;
-                Ok(())
+                Ok(true)
             })();
-            if result.is_ok() {
-                return result;
+            match result {
+                Ok(true) => return Ok(()),
+                Ok(false) => {
+                    let _ = fs::remove_file(&partial);
+                    if attempt == 5 {
+                        return Err(format!(
+                            "Could not download Minecraft file {}: Mojang file checksum or size mismatch",
+                            self.path.display()
+                        )
+                        .into());
+                    }
+                }
+                Err(error) => {
+                    if cancelled.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                        return Err("Download cancelled".into());
+                    }
+                    if attempt == 5 {
+                        return Err(format!(
+                            "Could not download Minecraft file {}: {error}",
+                            self.path.display()
+                        )
+                        .into());
+                    }
+                }
             }
-            let _ = fs::remove_file(&partial);
-            if attempt == 2 {
-                return result.map_err(|error| {
-                    format!(
-                        "Could not download Minecraft file {}: {error}",
-                        self.path.display()
-                    )
-                    .into()
-                });
-            }
-            std::thread::sleep(std::time::Duration::from_millis(500 * (attempt + 1)));
+            std::thread::sleep(std::time::Duration::from_millis(500 * (attempt + 1).min(4)));
         }
         unreachable!()
     }
 
-    fn open(&self) -> Result<fs::File> {
+    pub(crate) fn open(&self) -> Result<fs::File> {
         cache_input::open(&self.path, || self.get())
     }
 }
@@ -341,9 +401,21 @@ fn validate_manifest(bytes: &[u8], checksum: &str, version: &str, pins: &Value) 
 }
 
 pub fn install_with_progress(home: &Path, progress: impl Fn(InstallProgress) + Sync) -> Result<()> {
+    let paused = AtomicBool::new(false);
+    let cancelled = AtomicBool::new(false);
+    install_with_controls(home, &paused, &cancelled, progress)
+}
+
+pub fn install_with_controls(
+    home: &Path,
+    paused: &AtomicBool,
+    cancelled: &AtomicBool,
+    progress: impl Fn(InstallProgress) + Sync,
+) -> Result<()> {
     let _guard = INSTALLATION.lock().unwrap_or_else(|e| e.into_inner());
     let report = |stage, done, total| progress(InstallProgress { stage, done, total });
     report(InstallStage::Metadata, 0, 0);
+    Download::wait_pause(Some(paused), Some(cancelled))?;
     let version = horizon_core::VANILLA_VERSION;
     let cache = download_cache(home);
     let legacy = home.join(".local/downloads").join(version);
@@ -416,24 +488,25 @@ pub fn install_with_progress(home: &Path, progress: impl Fn(InstallProgress) + S
         for _ in 0..8 {
             scope.spawn(|| {
                 loop {
-                    if error.lock().unwrap().is_some() {
+                    if cancelled.load(Ordering::Relaxed) || error.lock().unwrap().is_some() {
                         break;
                     }
                     let i = next.fetch_add(1, Ordering::Relaxed);
                     let Some(file) = files.get(i) else { break };
-                    if let Err(e) = file.get() {
+                    if let Err(e) = file.get_with_controls(Some(paused), Some(cancelled), &|bytes| {
+                        let current_done = done.fetch_add(bytes, Ordering::Relaxed) + bytes;
+                        report(InstallStage::Download, current_done.min(total), total);
+                    }) {
                         *error.lock().unwrap() = Some(e.to_string());
                         break;
                     }
-                    report(
-                        InstallStage::Download,
-                        done.fetch_add(file.size, Ordering::Relaxed) + file.size,
-                        total,
-                    );
                 }
             });
         }
     });
+    if cancelled.load(Ordering::Relaxed) {
+        return Err("Download cancelled".into());
+    }
     if let Some(error) = error.into_inner().unwrap() {
         return Err(error.into());
     }

@@ -3305,6 +3305,265 @@ impl<'a> Ui<'a> {
         );
     }
 
+    /// Official Minecraft Launcher 3D-beveled action button (`#008542` Mojang green or dark charcoal).
+    pub fn mc_play_button(&mut self, rect: [f32; 4], label: &str, primary_green: bool) {
+        let [x, y, w, h] = rect;
+        let (fill_c, hi_c, lo_c, border_c, text_c) = if primary_green {
+            (
+                color::hex(0x008542, 255),
+                color::hex(0x28B863, 255),
+                color::hex(0x00592C, 255),
+                color::hex(0x003D1E, 255),
+                color::hex(0xFFFFFF, 255),
+            )
+        } else {
+            (
+                color::hex(0x2D2D2D, 255),
+                color::hex(0x454545, 255),
+                color::hex(0x1E1E1E, 255),
+                color::hex(0x141414, 255),
+                color::hex(0xF2F2F2, 255),
+            )
+        };
+        // Outer crisp 1.5px frame with official 2px corners
+        self.rounded(x, y, w, h, 2.0, border_c);
+        // Main face
+        self.rounded(x + 1.5, y + 1.5, (w - 3.0).max(2.0), (h - 3.0).max(2.0), 1.5, fill_c);
+        // Top highlight bevel + thick bottom 3D bevel
+        self.fill(x + 2.0, y + 1.5, (w - 4.0).max(1.0), 3.0, hi_c);
+        self.fill(x + 2.0, (y + h - 5.5).max(y + 2.0), (w - 4.0).max(1.0), 4.0, lo_c);
+        let font = if h >= 44.0 { 16.5 } else { 13.5 };
+        let fitted = self.fit_text(Face::SemiBold, font, label, (w - 20.0).max(16.0));
+        // Classic Minecraft pixel text drop shadow
+        self.centered_fit(
+            Face::SemiBold,
+            font,
+            [x + 6.0, y + 1.5, (w - 12.0).max(8.0), (h - 3.0).max(8.0)],
+            color::hex(0x000000, 145),
+            &fitted,
+        );
+        self.centered_fit(
+            Face::SemiBold,
+            font,
+            [x + 6.0, y, (w - 12.0).max(8.0), (h - 3.0).max(8.0)],
+            text_c,
+            &fitted,
+        );
+    }
+
+    /// Crisp pixel-art Grass Block icon used in Official Launcher version rows & selector.
+    pub fn draw_grass_block_icon(&mut self, x: f32, y: f32, size: f32) {
+        let s = size.max(12.0);
+        let dirt = color::hex(0x79553A, 255);
+        let dirt_dark = color::hex(0x5B3F2B, 255);
+        let grass_top = color::hex(0x52A535, 255);
+        let grass_hi = color::hex(0x6CC349, 255);
+        let frame = color::hex(0x161616, 255);
+        self.rounded(x, y, s, s, 2.0, frame);
+        let pad = (s * 0.08).max(1.0);
+        let ix = x + pad;
+        let iy = y + pad;
+        let is = s - pad * 2.0;
+        self.fill(ix, iy, is, is, dirt);
+        self.fill(ix, iy + is * 0.68, is * 0.35, is * 0.32, dirt_dark);
+        self.fill(ix + is * 0.62, iy + is * 0.56, is * 0.38, is * 0.44, dirt_dark);
+        let top_h = is * 0.34;
+        self.fill(ix, iy, is, top_h, grass_top);
+        self.fill(ix, iy, is, (top_h * 0.35).max(1.5), grass_hi);
+        // Pixel grass overhang teeth
+        self.fill(ix + is * 0.14, iy + top_h, is * 0.18, is * 0.12, grass_top);
+        self.fill(ix + is * 0.52, iy + top_h, is * 0.22, is * 0.14, grass_top);
+    }
+
+    /// Official Minecraft Launcher daytime key-art hero banner for the Play screen.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_official_minecraft_hero(
+        &mut self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        selected_version: &str,
+        version_subtitle: &str,
+        ready: bool,
+    ) {
+        let outer_border = color::hex(0x383838, 255);
+        self.rounded(x, y, w, h, 2.0, color::hex(0x286EC2, 255));
+        self.clipped([x + 1.0, y + 1.0, (w - 2.0).max(4.0), (h - 2.0).max(4.0)], |ui| {
+            // Crisp daylight Minecraft sky gradient
+            ui.fill_gradient(
+                x,
+                y,
+                w,
+                h * 0.78,
+                GradientDirection::Vertical,
+                color::hex(0x2A74C8, 255),
+                color::hex(0x88CCF0, 255),
+                None,
+                16,
+            );
+            // Warm horizon sun haze
+            ui.fill_gradient(
+                x,
+                y + h * 0.45,
+                w,
+                h * 0.32,
+                GradientDirection::Vertical,
+                color::hex(0x88CCF0, 0),
+                color::hex(0xC9ECFF, 150),
+                None,
+                12,
+            );
+            // Blocky pixel sun
+            let sun_s = (h * 0.15).clamp(18.0, 32.0);
+            let sun_x = x + w * 0.80;
+            let sun_y = y + h * 0.14;
+            ui.fill(sun_x - 5.0, sun_y - 5.0, sun_s + 10.0, sun_s + 10.0, color::hex(0xFFF6C2, 70));
+            ui.fill(sun_x, sun_y, sun_s, sun_s, color::hex(0xFFF9D9, 255));
+            // Multi-block pixel clouds
+            let cloud_top = color::hex(0xFFFFFF, 220);
+            let cloud_shade = color::hex(0xDCEEF9, 200);
+            for (cx, cy, cw, ch) in [
+                (0.08, 0.16, 0.20, 10.0),
+                (0.36, 0.10, 0.16, 8.0),
+                (0.56, 0.20, 0.18, 9.0),
+            ] {
+                let px = x + w * cx;
+                let py = y + h * cy;
+                let pw = w * cw;
+                ui.fill(px, py, pw, ch, cloud_top);
+                ui.fill(px + pw * 0.18, py - ch * 0.55, pw * 0.58, ch * 0.6, cloud_top);
+                ui.fill(px, py + ch - 2.5, pw, 2.5, cloud_shade);
+            }
+            // Distant blue-teal pixel mountains
+            let base_y = y + h * 0.74;
+            let hill_far = color::hex(0x4E7C9E, 255);
+            for (fx, fw, fh) in [
+                (0.0, 0.24, 0.28),
+                (0.18, 0.22, 0.38),
+                (0.38, 0.22, 0.23),
+                (0.58, 0.24, 0.34),
+                (0.79, 0.24, 0.25),
+            ] {
+                let bh = h * fh;
+                ui.fill(x + w * fx, base_y - bh, w * fw + 2.0, bh + 8.0, hill_far);
+            }
+            // Lush green mid-ground hills
+            let hill_mid = color::hex(0x2F6E3D, 255);
+            let hill_hi = color::hex(0x3D8A45, 255);
+            for (fx, fw, fh) in [
+                (0.0, 0.30, 0.18),
+                (0.25, 0.28, 0.24),
+                (0.50, 0.28, 0.16),
+                (0.74, 0.28, 0.21),
+            ] {
+                let bh = h * fh;
+                ui.fill(x + w * fx, base_y - bh + 8.0, w * fw + 2.0, bh + 12.0, hill_mid);
+                ui.fill(x + w * fx, base_y - bh + 8.0, w * fw + 2.0, 4.0, hill_hi);
+            }
+            // Iconic blocky pixel oak/spruce trees on left and right framing the hero center
+            let trunk_c = color::hex(0x5E412B, 255);
+            let leaf_dark = color::hex(0x225429, 255);
+            let leaf_light = color::hex(0x397D3B, 255);
+            for (tx_frac, scale) in [(0.08, 1.0), (0.16, 0.8), (0.86, 1.05), (0.93, 0.75)] {
+                let tx = x + w * tx_frac;
+                let th = (h * 0.20 * scale).clamp(18.0, 46.0);
+                let tw = (th * 0.26).clamp(5.0, 11.0);
+                let ground = y + h * 0.74;
+                ui.fill(tx, ground - th, tw, th + 2.0, trunk_c);
+                let cw = th * 1.15;
+                let ch = th * 0.72;
+                ui.fill(tx - (cw - tw) * 0.5, ground - th - ch * 0.4, cw, ch, leaf_dark);
+                ui.fill(tx - (cw - tw) * 0.42, ground - th - ch * 0.55, cw * 0.84, ch * 0.45, leaf_light);
+            }
+            // Sunlit grass & layered dirt foreground
+            let ground_y = y + h * 0.73;
+            let ground_h = (y + h) - ground_y;
+            let grass_h = (ground_h * 0.30).max(9.0);
+            ui.fill(x, ground_y, w, grass_h, color::hex(0x52A535, 255));
+            ui.fill(x, ground_y, w, 3.5, color::hex(0x75CE52, 255));
+            ui.fill(x + w * 0.62, ground_y + 2.0, w * 0.16, grass_h - 1.0, color::hex(0x388EE0, 255));
+            ui.fill(x, ground_y + grass_h, w, ground_h, color::hex(0x5F412C, 255));
+            ui.fill(x, ground_y + grass_h, w, 3.0, color::hex(0x473020, 255));
+            // Subtle bottom/center readability scrim behind title
+            ui.fill_gradient(
+                x,
+                y + h * 0.24,
+                w,
+                h * 0.76,
+                GradientDirection::Vertical,
+                color::hex(0x000000, 0),
+                color::hex(0x090C0E, 145),
+                None,
+                12,
+            );
+        });
+        self.stroke_rounded(x, y, w, h, 2.0, 1.5, outer_border);
+
+        // Centered iconic MINECRAFT JAVA EDITION title lockup
+        let title_size = (h * 0.22).clamp(24.0, 40.0);
+        let title = "MINECRAFT";
+        let tw = self.measure(Face::SemiBold, title_size, title);
+        let tx = x + (w - tw) * 0.5;
+        let ty = y + (h * 0.25).clamp(18.0, 56.0);
+        self.text(
+            Face::SemiBold,
+            title_size,
+            tx + 2.5,
+            ty + 3.5,
+            color::hex(0x0E161C, 215),
+            title,
+        );
+        self.text(
+            Face::SemiBold,
+            title_size,
+            tx,
+            ty,
+            color::hex(0xFFFFFF, 255),
+            title,
+        );
+        let sub = "JAVA EDITION";
+        let sub_size = (title_size * 0.38).clamp(11.0, 14.5);
+        let sw = self.measure(Face::SemiBold, sub_size, sub);
+        self.text(
+            Face::SemiBold,
+            sub_size,
+            x + (w - sw) * 0.5 + 1.0,
+            ty + title_size + 5.0,
+            color::hex(0x000000, 175),
+            sub,
+        );
+        self.text(
+            Face::SemiBold,
+            sub_size,
+            x + (w - sw) * 0.5,
+            ty + title_size + 4.0,
+            color::hex(0xF8FAFC, 255),
+            sub,
+        );
+
+        // Clean selected-version status badge below title
+        let badge_text = format!("{selected_version}  •  {version_subtitle}");
+        let badge_w = (self.measure(Face::Medium, 11.5, &badge_text) + 26.0)
+            .clamp(140.0, (w - 32.0).max(140.0));
+        let badge_x = x + (w - badge_w) * 0.5;
+        let badge_y = (ty + title_size + sub_size + 16.0).min(y + h - 38.0);
+        let badge_border = if ready {
+            color::hex(0x52B755, 255)
+        } else {
+            color::hex(0x737373, 255)
+        };
+        self.rounded(badge_x, badge_y, badge_w, 26.0, 2.0, color::hex(0x161616, 225));
+        self.stroke_rounded(badge_x, badge_y, badge_w, 26.0, 2.0, 1.5, badge_border);
+        self.centered_fit(
+            Face::Medium,
+            11.5,
+            [badge_x + 8.0, badge_y, badge_w - 16.0, 26.0],
+            color::hex(0xF1F5F9, 255),
+            &badge_text,
+        );
+    }
+
     // ---- the launcher's components & animated Horizon intro ----
 
     /// Draws the Horizon sunset logo centered at `(cx, cy)` in `size x size` dp: the scene
@@ -3580,9 +3839,10 @@ fn wrapping_lines(ui: &Ui, face: Face, size: f32, text: &str, max_w: f32) -> Vec
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ThemePreset {
+    #[default]
+    MinecraftClassic,
     ObsidianViolet,
     CyberCyan,
-    #[default]
     EmeraldForest,
     CrimsonEmber,
     SolarGold,
@@ -3592,7 +3852,8 @@ pub enum ThemePreset {
 }
 
 impl ThemePreset {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
+        Self::MinecraftClassic,
         Self::ObsidianViolet,
         Self::CyberCyan,
         Self::EmeraldForest,
@@ -3605,6 +3866,7 @@ impl ThemePreset {
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::MinecraftClassic => "Official Launcher",
             Self::ObsidianViolet => "Obsidian Violet",
             Self::CyberCyan => "Cyber Cyan",
             Self::EmeraldForest => "Creeper Pixel Dark",
@@ -3618,6 +3880,7 @@ impl ThemePreset {
 
     pub fn subtitle(self) -> &'static str {
         match self {
+            Self::MinecraftClassic => "Minecraft Launcher charcoal & green",
             Self::ObsidianViolet => "Deep obsidian with electric violet",
             Self::CyberCyan => "Deep slate with electric cyan",
             Self::EmeraldForest => "Gunpowder charcoal with Creeper green",
@@ -3632,6 +3895,9 @@ impl ThemePreset {
     /// Returns `(bg_rgb, surface_rgb, accent_rgb, grad_start_rgb, grad_mid_rgb, grad_end_rgb, is_light)`
     pub fn palette_rgb(self) -> (u32, u32, u32, u32, u32, u32, bool) {
         match self {
+            Self::MinecraftClassic => (
+                0x1E1E1E, 0x2B2B2B, 0x3C8527, 0x1B1B1B, 0x242424, 0x151515, false,
+            ),
             Self::ObsidianViolet | Self::Custom => (
                 0x13111C, 0x1D192B, 0x9A7BFF, 0x161129, 0x1E1638, 0x0E0C16, false,
             ),
@@ -3787,16 +4053,16 @@ pub struct LauncherThemeConfig {
 impl Default for LauncherThemeConfig {
     fn default() -> Self {
         Self {
-            preset: ThemePreset::EmeraldForest,
+            preset: ThemePreset::MinecraftClassic,
             appearance: ThemeAppearance::Dark,
             background_mode: BackgroundMode::Solid,
-            custom_bg_hex: "#090E0A".into(),
-            custom_surface_hex: "#101A12".into(),
-            custom_accent_hex: "#4ADE80".into(),
+            custom_bg_hex: "#1E1E1E".into(),
+            custom_surface_hex: "#2B2B2B".into(),
+            custom_accent_hex: "#3C8527".into(),
             gradient_direction: GradientDirection::DiagonalDown,
-            gradient_start_hex: "#0E1D11".into(),
-            gradient_mid_hex: "#142B18".into(),
-            gradient_end_hex: "#070B08".into(),
+            gradient_start_hex: "#1B1B1B".into(),
+            gradient_mid_hex: "#242424".into(),
+            gradient_end_hex: "#151515".into(),
             gradient_mid_pos: 0.50,
             use_three_stops: true,
         }

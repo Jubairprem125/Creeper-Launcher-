@@ -72,6 +72,16 @@ pub(super) struct Launcher {
     pub(super) diagnostics_modal_open: bool,
     focus: Option<usize>,
     diagnostic_export: Option<mpsc::Receiver<std::result::Result<String, String>>>,
+    pub(super) version_catalog: horizon_client::version_catalog::VersionCatalog,
+    version_catalog_worker: Option<
+        mpsc::Receiver<std::result::Result<horizon_client::version_catalog::VersionCatalog, String>>,
+    >,
+    pub(super) version_catalog_loading: bool,
+    pub(super) version_displayed_ids: Vec<String>,
+    pub(super) chooser_version_ids: Vec<String>,
+    pub(super) version_download_target: Option<String>,
+    pub(super) version_progress:
+        Arc<Mutex<horizon_client::version_catalog::VersionDownloadProgress>>,
 }
 
 impl Launcher {
@@ -234,6 +244,16 @@ impl Launcher {
         // the account pill must have the real face instantly, not after a page visit.
         let mut wardrobe = wardrobe::Wardrobe::new(&home);
         wardrobe.open(&catalog.config.name, &catalog.config.microsoft_client_id);
+        let version_catalog = horizon_client::version_catalog::load_cached(&home)
+            .unwrap_or_else(horizon_client::version_catalog::VersionCatalog::native_fallback);
+        let version_home = home.clone();
+        let (vc_tx, vc_rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = vc_tx.send(
+                horizon_client::version_catalog::fetch_or_cached(&version_home, false)
+                    .map_err(|e| e.to_string()),
+            );
+        });
         Self {
             wardrobe,
             home,
@@ -272,6 +292,13 @@ impl Launcher {
             diagnostics_modal_open: false,
             focus: None,
             diagnostic_export: None,
+            version_catalog,
+            version_catalog_worker: Some(vc_rx),
+            version_catalog_loading: true,
+            version_displayed_ids: Vec::new(),
+            chooser_version_ids: Vec::new(),
+            version_download_target: None,
+            version_progress: Arc::default(),
         }
     }
 
@@ -319,6 +346,7 @@ impl Launcher {
             horizon_threads::release_free_memory();
         }
         crate::game::android_reset_bundled_mods();
+        crate::platform::set_background_multiplayer(false, "");
         crate::document_store::set_game_active(false);
         crate::performance::stop();
         let _ = crate::platform::capture_mouse(false);
@@ -476,6 +504,11 @@ impl Launcher {
             && self.catalog.fm_back(&self.home)
         {
             // Back in File Manager pops the directory history stack.
+        } else if self.catalog.page.is_addon() {
+            self.catalog.page = Page::Settings;
+            self.catalog.settings_category = crate::catalog::SettingsCategory::Overview;
+            self.catalog.scroll = 0.0;
+            self.anim.trigger_page_transition();
         } else if self.catalog.page == Page::Settings
             && self.catalog.settings_category != crate::catalog::SettingsCategory::Overview
         {
@@ -523,11 +556,44 @@ impl Launcher {
         );
         crate::configure_input_mode(self.catalog.config.input_host);
         crate::device_runtime::configure(self.catalog.config.device);
+        let selected_version = self.catalog.config.selected_mc_version.clone();
+        if selected_version != horizon_client::version_catalog::NATIVE_ENGINE_VERSION
+            && !horizon_client::version_catalog::is_version_downloaded(
+                &self.home,
+                &selected_version,
+            )
+        {
+            self.start_version_download(&selected_version)?;
+            return Ok(());
+        }
         if horizon_client::official_install::ready(&self.home) {
+            if selected_version != horizon_client::version_catalog::NATIVE_ENGINE_VERSION {
+                let game_home = self.catalog.config.game_home(&self.home);
+                if horizon_client::version_catalog::has_asset_pack(&game_home, &selected_version)
+                    && !horizon_client::version_catalog::is_asset_pack_enabled(
+                        &game_home,
+                        &selected_version,
+                    )
+                {
+                    let _ = horizon_client::version_catalog::set_asset_pack_enabled(
+                        &game_home,
+                        &selected_version,
+                        true,
+                    );
+                }
+            }
             if !self.launching {
                 self.launching = true;
                 self.error = None;
-                self.catalog.status = "Launching Minecraft 26.3...".into();
+                self.catalog.status = if selected_version
+                    == horizon_client::version_catalog::NATIVE_ENGINE_VERSION
+                {
+                    "Launching Minecraft 26.3...".into()
+                } else {
+                    format!(
+                        "Launching Minecraft ({selected_version} assets on 26.3 Engine)..."
+                    )
+                };
                 let game_home = self.catalog.config.game_home(&self.home);
                 if !self.session_ready && crate::account::Accounts::load().selected().is_some() {
                     let id = self.catalog.config.microsoft_client_id.clone();
@@ -700,35 +766,95 @@ impl Launcher {
             self.game = Some(game);
             self.game.as_mut().unwrap().resumed(events);
         } else {
+            self.start_version_download(horizon_client::version_catalog::NATIVE_ENGINE_VERSION)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn refresh_version_catalog(&mut self) {
+        if self.version_catalog_loading {
+            return;
+        }
+        self.version_catalog_loading = true;
+        self.catalog.status = "Fetching Minecraft version manifest...".into();
+        let home = self.home.clone();
+        let (tx, rx) = mpsc::channel();
+        self.version_catalog_worker = Some(rx);
+        std::thread::spawn(move || {
+            let _ = tx.send(
+                horizon_client::version_catalog::fetch_or_cached(&home, true)
+                    .map_err(|e| e.to_string()),
+            );
+        });
+    }
+
+    pub(super) fn selected_version_ready(&self) -> bool {
+        let id = self.catalog.config.selected_mc_version.as_str();
+        if id == horizon_client::version_catalog::NATIVE_ENGINE_VERSION {
+            horizon_client::official_install::ready(&self.home)
+        } else {
+            horizon_client::version_catalog::is_version_downloaded(&self.home, id)
+        }
+    }
+
+    pub(super) fn start_version_download(&mut self, version_id: &str) -> Result<()> {
+        if self.worker.is_some() || self.launching {
+            return Ok(());
+        }
+        self.error = None;
+        self.install_paused
+            .store(false, std::sync::atomic::Ordering::Relaxed);
+        self.install_cancelled
+            .store(false, std::sync::atomic::Ordering::Relaxed);
+        self.install_transfer.reset();
+        let paused = self.install_paused.clone();
+        let cancelled = self.install_cancelled.clone();
+
+        if version_id == horizon_client::version_catalog::NATIVE_ENGINE_VERSION {
             if !self.home.join("engine-data.zip").is_file() {
                 return Err(
                     "This APK is missing its engine data. Install a complete build.".into(),
                 );
             }
-            self.error = None;
+            self.version_download_target = None;
             *self
                 .install
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner) = Default::default();
-            self.install_paused
-                .store(false, std::sync::atomic::Ordering::Relaxed);
-            self.install_cancelled
-                .store(false, std::sync::atomic::Ordering::Relaxed);
-            self.install_transfer.reset();
             let home = self.home.clone();
             let install = self.install.clone();
-            let paused = self.install_paused.clone();
-            let cancelled = self.install_cancelled.clone();
             let (sender, receiver) = mpsc::channel();
             self.worker = Some(receiver);
+            crate::platform::set_background_download(
+                true,
+                "Minecraft 26.3",
+                "Starting official install...",
+                0,
+            );
             std::thread::spawn(move || {
-                let result =
-                    horizon_client::official_install::install_with_progress(&home, |update| {
-                        while paused.load(std::sync::atomic::Ordering::Relaxed)
-                            && !cancelled.load(std::sync::atomic::Ordering::Relaxed)
-                        {
-                            std::thread::sleep(Duration::from_millis(50));
-                        }
+                struct BgReset;
+                impl Drop for BgReset {
+                    fn drop(&mut self) {
+                        crate::platform::set_background_download(false, "", "", 0);
+                    }
+                }
+                let _bg_reset = BgReset;
+                let result = horizon_client::official_install::install_with_controls(
+                    &home,
+                    &paused,
+                    &cancelled,
+                    |update| {
+                        let pct = if update.total > 0 {
+                            ((update.done as f64 / update.total as f64) * 100.0).round() as i32
+                        } else {
+                            0
+                        };
+                        crate::platform::set_background_download(
+                            true,
+                            "Minecraft 26.3",
+                            update.stage.label(),
+                            pct,
+                        );
                         let mut current = install
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -739,10 +865,68 @@ impl Launcher {
                         };
                         *current =
                             horizon_client::official_install::InstallProgress { done, ..update };
-                    });
+                    },
+                );
                 let _ = sender.send(result.map_err(|e| e.to_string()));
             });
+            return Ok(());
         }
+
+        let Some(entry) = self.version_catalog.find(version_id).cloned() else {
+            self.catalog.status = format!("Minecraft {version_id} is not in the cached manifest.");
+            return Ok(());
+        };
+        let target_id = entry.id.clone();
+        self.version_download_target = Some(target_id.clone());
+        *self
+            .version_progress
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Default::default();
+        let home = self.home.clone();
+        let game_home = self.catalog.config.game_home(&self.home);
+        let progress = self.version_progress.clone();
+        let (sender, receiver) = mpsc::channel();
+        self.worker = Some(receiver);
+        let bg_title = format!("Minecraft {target_id}");
+        crate::platform::set_background_download(
+            true,
+            &bg_title,
+            "Fetching version metadata...",
+            0,
+        );
+        std::thread::spawn(move || {
+            struct BgReset;
+            impl Drop for BgReset {
+                fn drop(&mut self) {
+                    crate::platform::set_background_download(false, "", "", 0);
+                }
+            }
+            let _bg_reset = BgReset;
+            let result = horizon_client::version_catalog::download_version(
+                &home,
+                &game_home,
+                &entry,
+                &paused,
+                &cancelled,
+                |update| {
+                    let pct = if update.total > 0 {
+                        ((update.done as f64 / update.total as f64) * 100.0).round() as i32
+                    } else {
+                        0
+                    };
+                    crate::platform::set_background_download(
+                        true,
+                        &bg_title,
+                        update.stage.label(),
+                        pct,
+                    );
+                    *progress
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = update;
+                },
+            );
+            let _ = sender.send(result.map_err(|e| e.to_string()));
+        });
         Ok(())
     }
 }
@@ -919,15 +1103,100 @@ impl ApplicationHandler for Launcher {
             crate::display::set_scale(crate::display::RenderScale::default());
             self.fail(error);
         }
+        if let Some(vc_reply) = self
+            .version_catalog_worker
+            .as_ref()
+            .and_then(|w| w.try_recv().ok())
+        {
+            self.version_catalog_worker = None;
+            self.version_catalog_loading = false;
+            match vc_reply {
+                Ok(cat) => {
+                    self.version_catalog = cat;
+                    if self.catalog.page == Page::Versions {
+                        self.catalog.status = format!(
+                            "Loaded {} Minecraft versions ({} latest release).",
+                            self.version_catalog.versions.len(),
+                            self.version_catalog.latest_release
+                        );
+                    }
+                }
+                Err(e) => {
+                    if self.catalog.page == Page::Versions {
+                        self.catalog.status = format!("Offline version list: {e}");
+                    }
+                }
+            }
+        }
         if let Some(result) = self.worker.as_ref().and_then(|w| w.try_recv().ok()) {
             self.worker = None;
-            if let Err(error) = result {
-                let message = error.to_string();
-                if message.contains("Dns Failed") || message.contains("lookup address") {
-                    self.fail("Minecraft download interrupted: DNS could not resolve the download host. Check your connection, VPN or Private DNS, then retry Download. Completed files are kept.");
-                } else {
-                    self.fail(error);
+            let downloaded_target = self.version_download_target.take();
+            crate::platform::set_background_download(false, "", "", 0);
+            match result {
+                Ok(()) => {
+                    if let Some(ver) = downloaded_target {
+                        self.catalog.config.selected_mc_version = ver.clone();
+                        let _ = self.catalog.config.save(&self.home);
+                        self.catalog.refresh(&self.home);
+                        self.catalog.status = format!(
+                            "Minecraft {ver} downloaded! Resource pack ready in Settings → Add-ons or click PLAY."
+                        );
+                    } else {
+                        self.catalog.status = "Minecraft 26.3 installed and ready to play!".into();
+                    }
                 }
+                Err(error) => {
+                    let message = error.to_string();
+                    if message.contains("Dns Failed") || message.contains("lookup address") {
+                        self.fail("Minecraft download interrupted: DNS could not resolve the download host. Check your connection, VPN or Private DNS, then retry Download. Completed files are kept.");
+                    } else if !message.contains("cancelled") {
+                        self.fail(error);
+                    } else {
+                        self.catalog.status = "Download cancelled.".into();
+                    }
+                }
+            }
+        }
+        if self.worker.is_some() {
+            let paused = self.install_paused.load(std::sync::atomic::Ordering::Relaxed);
+            if let Some(target) = &self.version_download_target {
+                let p = self
+                    .version_progress
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone();
+                let pct = if p.total > 0 {
+                    ((p.done as f64 / p.total as f64) * 100.0).round() as i32
+                } else {
+                    0
+                };
+                let detail = if paused {
+                    format!("Paused — {}", p.stage.label())
+                } else {
+                    p.stage.label().to_owned()
+                };
+                crate::platform::set_background_download(
+                    true,
+                    &format!("Minecraft {target}"),
+                    &detail,
+                    pct,
+                );
+            } else {
+                let p = *self
+                    .install
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let pct = if p.total > 0 {
+                    ((p.done as f64 / p.total as f64) * 100.0).round() as i32
+                } else {
+                    0
+                };
+                let detail = if paused {
+                    format!("Paused — {}", p.stage.label())
+                } else {
+                    p.stage.label().to_owned()
+                };
+                crate::platform::set_background_download(true, "Minecraft 26.3", &detail, pct);
             }
         }
         if let Some(tc) = &mut self.control_editor
@@ -1039,6 +1308,20 @@ impl ApplicationHandler for Launcher {
             if self.game.is_some() {
                 return;
             }
+        }
+        if self.renderer.as_ref().is_some_and(|r| r.suspended) {
+            if self.worker.is_some()
+                || self.catalog.busy()
+                || self.version_catalog_loading
+                || self.session_worker.is_some()
+            {
+                events.set_control_flow(ControlFlow::WaitUntil(
+                    Instant::now() + Duration::from_millis(250),
+                ));
+            } else {
+                events.set_control_flow(ControlFlow::Wait);
+            }
+            return;
         }
         if let Some(window) = &self.window {
             window.request_redraw();

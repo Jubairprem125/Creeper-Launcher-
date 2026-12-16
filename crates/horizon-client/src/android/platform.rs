@@ -928,3 +928,153 @@ pub fn apply_high_refresh_rate(preferred_hz: u16) {
         Ok(())
     });
 }
+
+struct BackgroundBridge {
+    vm: JavaVM,
+    activity: GlobalRef,
+    activity_class: GlobalRef,
+}
+
+static BACKGROUND_BRIDGE: std::sync::OnceLock<BackgroundBridge> = std::sync::OnceLock::new();
+static BG_DOWNLOAD_LOCK: std::sync::Mutex<(bool, i32, Option<std::time::Instant>)> =
+    std::sync::Mutex::new((false, -2, None));
+static BG_MULTIPLAYER_LOCK: std::sync::Mutex<(bool, String)> =
+    std::sync::Mutex::new((false, String::new()));
+
+/// Initializes a thread-safe JNI bridge so worker threads and the game loop can
+/// update the Android ForegroundService even when the activity is backgrounded.
+pub unsafe fn init_background_bridge(
+    vm_ptr: *mut std::ffi::c_void,
+    activity_ptr: *mut std::ffi::c_void,
+) {
+    if vm_ptr.is_null() || activity_ptr.is_null() {
+        return;
+    }
+    let Ok(vm) = (unsafe { JavaVM::from_raw(vm_ptr.cast()) }) else {
+        return;
+    };
+    let Ok((activity, activity_class)) = ({
+        let Ok(mut env) = vm.attach_current_thread() else {
+            return;
+        };
+        env.with_local_frame(8, |env| {
+            let activity_obj = unsafe { JObject::from_raw(activity_ptr.cast()) };
+            let activity = env.new_global_ref(&activity_obj)?;
+            let cls = env.get_object_class(&activity_obj)?;
+            let activity_class = env.new_global_ref(cls)?;
+            Ok::<_, jni::errors::Error>((activity, activity_class))
+        })
+    }) else {
+        return;
+    };
+    let _ = BACKGROUND_BRIDGE.set(BackgroundBridge {
+        vm,
+        activity,
+        activity_class,
+    });
+}
+
+fn with_background_bridge(
+    f: impl FnOnce(&mut JNIEnv<'_>, &jni::objects::JClass<'_>, &JObject<'_>) -> jni::errors::Result<()>,
+) {
+    let Some(bridge) = BACKGROUND_BRIDGE.get() else {
+        return;
+    };
+    let Ok(mut env) = bridge.vm.attach_current_thread() else {
+        return;
+    };
+    let res = env.with_local_frame(16, |env| {
+        let cls: &jni::objects::JClass<'_> = bridge.activity_class.as_obj().into();
+        f(env, cls, bridge.activity.as_obj())
+    });
+    if let Err(error) = res {
+        let _ = env.exception_clear();
+        log::warn!("Android background service bridge: {error}");
+    }
+}
+
+/// Starts, updates, or stops the Android ForegroundService for an active download.
+/// Safe to call from any worker thread; throttles rapid intermediate progress updates.
+pub fn set_background_download(active: bool, title: &str, detail: &str, progress_pct: i32) {
+    let pct = if !active || progress_pct < 0 {
+        -1
+    } else {
+        progress_pct.clamp(0, 100)
+    };
+    {
+        let mut guard = BG_DOWNLOAD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (was_active, last_pct, last_at) = *guard;
+        let same_pct_throttled = active
+            && was_active
+            && pct == last_pct
+            && last_at.is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(650));
+        let fast_progress_throttled = active
+            && was_active
+            && pct < 100
+            && last_at.is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(350));
+        if (!active && !was_active) || same_pct_throttled || fast_progress_throttled {
+            return;
+        }
+        *guard = (active, pct, Some(std::time::Instant::now()));
+    }
+    let title_owned = title.to_owned();
+    let detail_owned = detail.to_owned();
+    with_background_bridge(|env, cls, activity| {
+        let j_title = JObject::from(env.new_string(&title_owned)?);
+        let j_detail = JObject::from(env.new_string(&detail_owned)?);
+        env.call_static_method(
+            cls,
+            "setBackgroundDownload",
+            "(Landroid/content/Context;ZLjava/lang/String;Ljava/lang/String;I)V",
+            &[
+                JValue::Object(activity),
+                JValue::Bool(u8::from(active)),
+                JValue::Object(&j_title),
+                JValue::Object(&j_detail),
+                JValue::Int(pct),
+            ],
+        )?;
+        Ok(())
+    });
+}
+
+/// Starts or stops the Android ForegroundService keeping a multiplayer connection alive.
+pub fn set_background_multiplayer(active: bool, server: &str) {
+    let normalized = if active { server.to_owned() } else { String::new() };
+    {
+        let mut guard = BG_MULTIPLAYER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.0 == active && guard.1 == normalized {
+            return;
+        }
+        *guard = (active, normalized.clone());
+    }
+    with_background_bridge(|env, cls, activity| {
+        let j_server = JObject::from(env.new_string(&normalized)?);
+        env.call_static_method(
+            cls,
+            "setBackgroundMultiplayer",
+            "(Landroid/content/Context;ZLjava/lang/String;)V",
+            &[
+                JValue::Object(activity),
+                JValue::Bool(u8::from(active)),
+                JValue::Object(&j_server),
+            ],
+        )?;
+        Ok(())
+    });
+}
+
+/// Stops all background keepalive services when the app exits.
+pub fn stop_background_services() {
+    *BG_DOWNLOAD_LOCK.lock().unwrap_or_else(|e| e.into_inner()) = (false, -2, None);
+    *BG_MULTIPLAYER_LOCK.lock().unwrap_or_else(|e| e.into_inner()) = (false, String::new());
+    with_background_bridge(|env, cls, activity| {
+        env.call_static_method(
+            cls,
+            "stopAllBackgroundServices",
+            "(Landroid/content/Context;)V",
+            &[JValue::Object(activity)],
+        )?;
+        Ok(())
+    });
+}
